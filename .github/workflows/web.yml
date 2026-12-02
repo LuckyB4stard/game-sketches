@@ -15,6 +15,8 @@ concurrency:
 
 env:
   GODOT_VERSION: "4.7.2"
+  # Bump to force every game to rebuild.
+  SITE_CACHE_VERSION: "1"
 
 jobs:
   build:
@@ -22,43 +24,111 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Godot and export templates
+      # --- Godot: downloaded once per version, then served from the cache ---
+      - name: Restore Godot from cache
+        id: godot-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/godot
+          key: godot-${{ env.GODOT_VERSION }}-web
+
+      - name: Download Godot and web export templates
+        if: steps.godot-cache.outputs.cache-hit != 'true'
         run: |
           BASE=https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable
+          mkdir -p ~/godot/templates
+          cd "$RUNNER_TEMP"
           wget -q $BASE/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip
           wget -q $BASE/Godot_v${GODOT_VERSION}-stable_export_templates.tpz
           unzip -q Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip
-          sudo mv Godot_v${GODOT_VERSION}-stable_linux.x86_64 /usr/local/bin/godot
-          mkdir -p ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable
-          unzip -q Godot_v${GODOT_VERSION}-stable_export_templates.tpz
-          mv templates/* ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable/
+          mv Godot_v${GODOT_VERSION}-stable_linux.x86_64 ~/godot/godot
+          # Only the web (no threads) templates – skip the rest of the ~1 GB archive.
+          unzip -q -j Godot_v${GODOT_VERSION}-stable_export_templates.tpz \
+            'templates/web_nothreads_*' 'templates/version.txt' -d ~/godot/templates
 
-      - name: Export all games
+      - name: Install Godot
         run: |
-          mkdir -p build/web
-          cat > build/web/index.html <<'EOF'
+          echo "$HOME/godot" >> "$GITHUB_PATH"
+          mkdir -p ~/.local/share/godot/export_templates
+          ln -sfn ~/godot/templates ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable
+
+      # --- Site: previous build comes back from the cache, only changed games rebuild ---
+      - name: Restore previous site
+        uses: actions/cache/restore@v4
+        with:
+          path: site
+          key: site-${{ env.GODOT_VERSION }}-${{ env.SITE_CACHE_VERSION }}-${{ github.run_id }}
+          restore-keys: site-${{ env.GODOT_VERSION }}-${{ env.SITE_CACHE_VERSION }}-
+
+      - name: Build changed games
+        run: |
+          # Previous site (may be empty) moves to prev/, the new one is assembled in site/.
+          rm -rf prev && mv site prev 2>/dev/null || mkdir prev
+          touch prev/.hashes
+          mkdir site && : > site/.hashes
+          items=""; built=""; skipped=""; failed=""
+
+          for proj in games/*/project.godot; do
+            dir=$(dirname "$proj"); name=$(basename "$dir")
+            # Git's fingerprint of the folder: changes when any file in it changes.
+            hash=$(git rev-parse "HEAD:$dir")
+            old=$(awk -v n="$name" '$1 == n { print $2 }' prev/.hashes)
+
+            if [ "$hash" = "$old" ] && [ -f "prev/$name/index.html" ]; then
+              mv "prev/$name" "site/$name"
+              echo "$name $hash" >> site/.hashes
+              items="$items<li><a href=\"$name/\">$name</a></li>"
+              skipped="$skipped $name"
+              continue
+            fi
+
+            echo "::group::Building $name"
+            mkdir -p "site/$name"
+            godot --headless --path "$dir" --import || true
+            if godot --headless --path "$dir" --export-release "Web" "$PWD/site/$name/index.html" \
+               && [ -f "site/$name/index.html" ]; then
+              echo "$name $hash" >> site/.hashes
+              items="$items<li><a href=\"$name/\">$name</a></li>"
+              built="$built $name"
+            else
+              rm -rf "site/$name"
+              failed="$failed $name"
+              if [ -f "prev/$name/index.html" ]; then
+                # Keep the last working version online. Its hash is not recorded,
+                # so the next run tries to build it again.
+                mv "prev/$name" "site/$name"
+                items="$items<li><a href=\"$name/\">$name</a> ⚠️ latest change failed to build – showing previous version</li>"
+              else
+                items="$items<li>$name ❌ build failed</li>"
+              fi
+            fi
+            echo "::endgroup::"
+          done
+
+          cat > site/index.html <<EOF
           <!DOCTYPE html><html><head><meta charset="utf-8">
           <meta name="viewport" content="width=device-width, initial-scale=1">
           <title>Sketches</title>
           <style>body{font-family:sans-serif;font-size:1.3em;padding:1em}li{margin:.7em 0}</style>
-          </head><body><h1>Sketches</h1><ul>
+          </head><body><h1>Sketches</h1><ul>$items</ul></body></html>
           EOF
-          for proj in games/*/project.godot; do
-            dir=$(dirname "$proj"); name=$(basename "$dir")
-            mkdir -p "build/web/$name"
-            godot --headless --path "$dir" --import
-            if godot --headless --path "$dir" --export-release "Web" "$PWD/build/web/$name/index.html" \
-               && [ -f "build/web/$name/index.html" ]; then
-              echo "<li><a href=\"$name/\">$name</a></li>" >> build/web/index.html
-            else
-              echo "<li>$name ❌ build failed</li>" >> build/web/index.html
-            fi
-          done
-          echo "</ul></body></html>" >> build/web/index.html
+
+          {
+            echo "### Games"
+            echo "- Built:${built:- none}"
+            echo "- Unchanged (reused):${skipped:- none}"
+            echo "- Failed:${failed:- none}"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Save site to cache
+        uses: actions/cache/save@v4
+        with:
+          path: site
+          key: site-${{ env.GODOT_VERSION }}-${{ env.SITE_CACHE_VERSION }}-${{ github.run_id }}
 
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: build/web
+          path: site
 
   deploy:
     needs: build
