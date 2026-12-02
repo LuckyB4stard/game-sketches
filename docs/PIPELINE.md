@@ -38,8 +38,19 @@ A change is playable about 3 minutes after Claude pushes.
   build. A game is rebuilt only when `git rev-parse HEAD:games/<name>`
   differs. The new site is saved back under a new cache key every run.
 - If a game fails to build but an older build exists, the old one stays
-  online, the index marks it ⚠️, and its hash isn't recorded, so it is
-  retried next run. A brand-new game that fails shows ❌.
+  online, the launcher marks it "Older version", and its hash isn't
+  recorded, so it is retried next run. A brand-new game that fails shows
+  "Build failed" and can't be opened.
+- **Home page** (`launcher/`): after the games are built,
+  `launcher/build.py site` writes `site/index.html` (copied from
+  `launcher/index.html`), `site/games.json` and `site/covers/`. Per game it
+  reads `launcher/games/<name>.json` (title, description, tags) and a cover
+  `launcher/games/<name>.svg/.png/.jpg/.webp`, both optional. It takes the
+  "updated" time from `git log` on the game folder (so checkout uses
+  `fetch-depth: 0`) and the build status from `site/.hashes`. The page
+  fetches games.json and handles search and sorting (name / recently
+  updated) in the browser. The `items` variable in the build loop is no
+  longer used.
 - **Shared engine**: the engine files (`index.wasm` ~38 MB, `index.js`, two
   audio worklets) are identical for every game built with the same Godot
   version. `.github/scripts/share_engine.sh` moves them to
