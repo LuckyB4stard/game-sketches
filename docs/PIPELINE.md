@@ -51,6 +51,12 @@ A change is playable about 3 minutes after Claude pushes.
   fetches games.json and handles search and sorting (name / recently
   updated) in the browser. The `items` variable in the build loop is no
   longer used.
+- **Sharing**: each playable card has a share icon that opens the phone's
+  share sheet with the game's title and its plain link (`<site>/<game>/`,
+  no `?v=`), or copies the link. Inside the games, `share/share.gd` (master
+  copy in `template/share/`, copied into every game) does the same from a
+  Share button on each game's first screen. Unlike room_client, CI doesn't
+  check that the copies match.
 - **Versions** (`launcher/stamp.py`, run by build.py): Pages lets browsers
   cache files for 10 minutes, so each successfully built game is stamped
   with a version (first 7 characters of its folder's git tree hash). Its

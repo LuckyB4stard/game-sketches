@@ -4,6 +4,8 @@ extends Control
 ## Rules run on the server (server/src/games/life-together.ts); this file only
 ## draws the latest view and sends taps as actions. All UI is built in code.
 
+const Share = preload("res://share/share.gd")
+
 var client: RoomClient
 var view: Dictionary = {}
 var players: Array = []
@@ -1286,6 +1288,9 @@ func _build_shell() -> void:
 	_rejoin_btn = LT.ghost_button("Rejoin")
 	_rejoin_btn.pressed.connect(_on_rejoin)
 	mv.add_child(_rejoin_btn)
+	var share := LT.ghost_button("Share this game")
+	Share.attach(share, "Life Together")
+	mv.add_child(share)
 
 	# Game screen
 	_screen = MarginContainer.new()

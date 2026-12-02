@@ -12,6 +12,7 @@ const LINES := [
 	[0, 4, 8], [2, 4, 6],
 ]
 const MAX_PARTICLES := 2000
+const Share = preload("res://share/share.gd")
 
 var board: Array[int] = []        # 0 empty, 1 X, 2 O
 var cell_age: Array[float] = []   # seconds since the mark was placed
@@ -52,7 +53,37 @@ var base_xf := Transform2D.IDENTITY
 func _ready() -> void:
 	font = ThemeDB.fallback_font
 	_build_sounds()
+	_add_share_button()
 	_reset()
+
+
+## Small "Share" button in the top-right corner (the only screen is the board).
+func _add_share_button() -> void:
+	var b := Button.new()
+	b.text = "Share"
+	b.focus_mode = Control.FOCUS_NONE
+	b.add_theme_font_size_override("font_size", 30)
+	for c in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
+		b.add_theme_color_override(c, Color(0.85, 0.8, 1.0))
+	for st in ["normal", "hover", "pressed", "focus"]:
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(1, 1, 1, 0.14 if st == "pressed" else 0.06)
+		sb.border_color = Color(0.75, 0.7, 1.0, 0.45)
+		sb.set_border_width_all(3)
+		sb.set_corner_radius_all(35)
+		b.add_theme_stylebox_override(st, sb)
+	var ui := CanvasLayer.new()  # anchors need a screen-sized parent, Node2D has none
+	add_child(ui)
+	ui.add_child(b)
+	# Top-right corner: 150 x 70, 24 px from the edges.
+	b.anchor_left = 1.0
+	b.anchor_right = 1.0
+	b.offset_left = -174
+	b.offset_right = -24
+	b.offset_top = 24
+	b.offset_bottom = 94
+	b.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	Share.attach(b)
 
 
 func _reset() -> void:

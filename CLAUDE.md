@@ -31,6 +31,13 @@ the repo, gotchas, past decisions). Keep it up to date when you change those.
   outside the game folder so they don't end up in the game's build.
 - Keep the Compatibility renderer and the "Web" export preset unchanged –
   the web build depends on them.
+- Every game has a Share button on its first screen/menu (the template
+  shows one). Wire any button with `Share.attach(button)` from
+  `share/share.gd` (`const Share = preload("res://share/share.gd")`); it
+  shares the game's title and plain link. Pass a title if `config/name`
+  isn't the nice one: `Share.attach(b, "High Card")`. Don't change
+  `config/name` of an existing game: `user://` save data is stored under it.
+  In a Node2D scene, put Controls in a CanvasLayer so anchors work.
 - Players are on a phone: design for touch (tap, drag, on-screen buttons).
   Keyboard controls are an optional extra. The template is portrait
   720x1280 with stretch mode canvas_items / aspect expand; change the

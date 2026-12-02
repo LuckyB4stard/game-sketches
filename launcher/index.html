@@ -103,9 +103,30 @@
     transition: transform .12s ease, box-shadow .12s ease;
   }
   .card:active { transform: scale(.97); }
+  /* Each card sits in a .cell together with its share button. */
+  .cell { position: relative; display: flex; transition: transform .12s ease; }
+  .cell > .card { flex: 1; min-width: 0; }
   @media (hover: hover) {
-    .card:hover { transform: translateY(-3px); box-shadow: 0 8px 22px rgba(0, 0, 0, .5); }
+    .cell:hover { transform: translateY(-3px); }
+    .cell:hover .card { box-shadow: 0 8px 22px rgba(0, 0, 0, .5); }
   }
+  .share {
+    position: absolute; right: 8px; top: 8px; z-index: 1;
+    width: 40px; height: 40px; padding: 0; border: 0; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    background: rgba(0, 0, 0, .55); color: #fff; cursor: pointer;
+  }
+  .share:active { transform: scale(.9); background: rgba(0, 0, 0, .75); }
+  .share svg { width: 20px; height: 20px; }
+
+  .toast {
+    position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); z-index: 20;
+    transform: translate(-50%, 20px); opacity: 0; pointer-events: none;
+    padding: 10px 18px; border-radius: 12px; background: var(--panel-2); color: var(--text);
+    font-size: 15px; box-shadow: 0 6px 18px rgba(0, 0, 0, .5);
+    transition: opacity .2s ease, transform .2s ease;
+  }
+  .toast.show { opacity: 1; transform: translate(-50%, 0); }
   .card.disabled { opacity: .55; pointer-events: none; }
 
   .thumb {
@@ -167,6 +188,7 @@
 </header>
 
 <main id="grid"><div class="empty">Loading games...</div></main>
+<div class="toast" id="toast" role="status"></div>
 
 <script>
 (() => {
@@ -176,6 +198,10 @@
   const clearBtn = document.getElementById("clear");
   const sortSel = document.getElementById("sort");
   const countEl = document.getElementById("count");
+  const toastEl = document.getElementById("toast");
+  const SHARE_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+    <circle cx="18" cy="5" r="2.6"/><circle cx="6" cy="12" r="2.6"/><circle cx="18" cy="19" r="2.6"/>
+    <line x1="8.3" y1="10.8" x2="15.7" y2="6.2"/><line x1="8.3" y1="13.2" x2="15.7" y2="17.8"/></svg>`;
 
   let games = [];
 
@@ -275,16 +301,45 @@
       const ver = g.version ? `?v=${encodeURIComponent(g.version)}` : "";
       const href = playable ? ` href="${esc(encodeURIComponent(g.id))}/${esc(ver)}"` : "";
       const info = [upd && `Updated ${upd}`, g.version && `v ${g.version}`].filter(Boolean).join(" &middot; ");
-      return `<${tag} class="card${playable ? "" : " disabled"}"${href}>
+      const share = playable
+        ? `<button class="share" type="button" data-id="${esc(g.id)}" aria-label="Share ${esc(g.title)}">${SHARE_ICON}</button>` : "";
+      return `<div class="cell"><${tag} class="card${playable ? "" : " disabled"}"${href}>
         <div class="thumb">${thumb}${badge}</div>
         <div class="info">
           <div class="title">${highlight(g.title, terms)}</div>
           ${g.description ? `<div class="desc">${highlight(g.description, terms)}</div>` : ""}
           <div class="meta">${tags}${info ? `<span class="updated">${info}</span>` : ""}</div>
         </div>
-      </${tag}>`;
+      </${tag}>${share}</div>`;
     }).join("");
   }
+
+  let toastTimer = 0;
+  function toast(text) {
+    toastEl.textContent = text;
+    toastEl.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.remove("show"), 2200);
+  }
+
+  // Share one game: its plain link (no ?v=) and its title.
+  async function shareGame(g) {
+    const url = new URL(`${encodeURIComponent(g.id)}/`, location.href).href;
+    if (navigator.share) {
+      try { await navigator.share({ title: g.title, text: g.title, url }); } catch {}
+      return;
+    }
+    try { await navigator.clipboard.writeText(url); toast("Link copied"); }
+    catch { toast(url); }
+  }
+
+  grid.addEventListener("click", (e) => {
+    const btn = e.target.closest(".share");
+    if (!btn) return;
+    e.preventDefault();
+    const g = games.find((x) => x.id === btn.dataset.id);
+    if (g) shareGame(g);
+  });
 
   search.addEventListener("input", render);
   clearBtn.addEventListener("click", (e) => { e.preventDefault(); search.value = ""; render(); search.focus(); });
