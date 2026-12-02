@@ -10,7 +10,8 @@ the repo, gotchas, past decisions). Keep it up to date when you change those.
 ## Layout
 - `template/` – starter Godot project. Don't edit unless asked.
 - `games/<name>/` – one complete Godot project per game (own project.godot).
-- `.github/workflows/` – build + auto-merge. Don't edit unless asked.
+- `.github/workflows/` – build, auto-merge, checks. Don't edit unless asked.
+- `tools/check.sh` – pre-push check for games and the server (see Rules).
 - `server/` – room server for multiplayer games (see below).
 - `lib/multiplayer/room_client.gd` – Godot client for that server.
 - `launcher/` – the site's home page (game grid with search and sorting).
@@ -33,11 +34,18 @@ the repo, gotchas, past decisions). Keep it up to date when you change those.
   Keyboard controls are an optional extra. The template is portrait
   720x1280 with stretch mode canvas_items / aspect expand; change the
   viewport size per game if landscape fits better.
-- You can't run the game, so double-check node paths, signal names and
-  scene/script references. When unsure, build nodes in code rather than
+- You can't see or play the game, so double-check node paths, signal names
+  and scene/script references. When unsure, build nodes in code rather than
   writing complex .tscn files.
 - The default font has no symbols or emoji (♠ ♥ ★ ✓ ⚠ ...): draw shapes or
   use plain text. games/highcard/card_view.gd draws card suits as shapes.
+- **Before pushing, run `tools/check.sh <game>`** for every game you changed
+  (and `tools/check.sh server` if you changed `server/`), fix everything it
+  reports, and run it again until it passes. It imports the game, parses
+  every script and runs the main scene briefly with headless Godot (installed
+  automatically at session start). If it says Godot isn't available, tell
+  the user the game couldn't be checked. It can't catch gameplay bugs –
+  only errors.
 - Commit and push when done. No pull request needed.
 
 ## Multiplayer games

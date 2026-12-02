@@ -100,6 +100,27 @@ isn't affected by this; it sees the bot's push like any other.
 - `?p=2` in a link gives that tab a separate identity, for testing two
   players in one browser.
 
+### Checks
+- **`tools/check.sh`** is the one script behind every check.
+  - For a game: import, `--check-only` every `.gd` file, then run the main
+    scene for 120 frames. Any `SCRIPT ERROR` / `ERROR:` / parse error fails it.
+  - For `server`: `npm run check` (`wrangler types` + `tsc`).
+  - Godot comes from `$GODOT`, else the `GODOT_VERSION` in web.yml installed
+    under `~/.local/share/godot-<v>/`. It's downloaded automatically on Linux.
+- **Cloud sessions**: `.claude/settings.json` has a SessionStart hook
+  (`startup|resume`) that runs `tools/check.sh --setup-cloud`. It only acts
+  when `CLAUDE_CODE_REMOTE=true`: it installs Godot and the server's npm
+  packages, then prints one line telling Claude whether checks are
+  available. It never fails the session. CLAUDE.md tells Claude to run the
+  check before pushing.
+- **CI (`.github/workflows/checks.yml`)**: runs on every push to any branch
+  and doesn't block anything. It checks that every `room_client.gd` copy
+  matches `lib/`, runs `tools/check.sh` on all games (the same Linux path
+  cloud sessions use), and typechecks the server.
+- **Deploy gate**: `server/wrangler.jsonc` has
+  `"build": {"command": "node typecheck.mjs"}`, so Cloudflare (and
+  `wrangler dev`) typecheck before every deploy, and a type error stops it.
+
 ## Settings outside the repo
 
 Rebuild checklist. None of this is visible in the code.
@@ -113,7 +134,10 @@ Rebuild checklist. None of this is visible in the code.
 
 **Claude Code on the web**
 - claude.ai/code → GitHub connected, the Claude GitHub app has access to
-  this repo, and an environment exists with default settings.
+  this repo, and an environment exists with default settings. The default
+  network level ("Limited", which allows package managers) already allows
+  github.com release downloads and npm, which the SessionStart hook needs.
+  Network "None" would break `tools/check.sh` in cloud sessions.
 
 **Cloudflare (Workers & Pages → Create application → From Git repository)**
 - Repo `LuckyB4stard/game-sketches`, project name **`game-rooms`** (must
@@ -158,6 +182,10 @@ the new editor, or accept that Godot converts them on import.
 - **The web loader resolves everything from `"executable"`**: the wasm, the
   JS, the audio worklets and, without `"mainPack"`, the game's pck too. The
   shared-engine patch sets both.
+- **`wrangler types` runs the custom build step itself.** A build command
+  that calls `wrangler types` would call itself in a loop, so
+  `typecheck.mjs` sets `GAME_ROOMS_TYPECHECK` and the nested run exits
+  immediately.
 - **`class_name` needs an import first**: CI runs `godot --import` before
   exporting. For local headless runs, import first too.
 
@@ -188,9 +216,10 @@ the new editor, or accept that Godot converts them on import.
 - **GitHub Pages ~1 GB site limit**: solved by the shared engine. The site
   is ~38 MB of engine plus well under 0.1 MB per game, so this only matters
   again for games with big assets (audio, large textures).
-- **room_client copies can drift.** After changing the master copy, copy it
-  to every `games/*/net/room_client.gd`. A CI check (diff the copies) would
-  catch drift.
+- **room_client copies**: after changing the master copy, copy it to every
+  `games/*/net/room_client.gd`. The Checks workflow fails if they differ.
+- **CI checks every game on every push.** That's fine for dozens of games
+  (seconds each). Limit it to changed games if it ever gets slow.
 - `npm audit` warns about Wrangler's dependencies. That's build tooling
   only, not in the deployed Worker.
 - No "your turn" push notifications. Players need the tab open.
@@ -200,6 +229,8 @@ the new editor, or accept that Godot converts them on import.
 - **Server**: needs Node.js. `cd server && npm install`, then `npm run dev`
   (local server on :8787 with Durable Objects) and `npm run check`
   (generate types + typecheck).
+- **Checks**: `GODOT=/path/to/godot bash tools/check.sh all` (Git Bash on
+  Windows works; point `GODOT` at the `_console.exe`).
 - **A game against the local server**: run it with
   `-- --server=ws://127.0.0.1:8787`.
 - **A web build locally** needs the 4.7.2 export templates (or just the

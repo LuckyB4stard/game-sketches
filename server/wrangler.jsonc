@@ -10,5 +10,8 @@
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
   "observability": { "enabled": true },
   "workers_dev": true,
-  "preview_urls": false
+  "preview_urls": false,
+  // Typecheck before every deploy (and dev reload): a type error stops the
+  // deploy, so a broken rules file never goes live.
+  "build": { "command": "node typecheck.mjs" }
 }

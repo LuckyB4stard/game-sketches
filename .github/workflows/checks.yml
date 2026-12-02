@@ -1,0 +1,56 @@
+name: Checks
+# Quick safety net on every push (Claude's branches and main). Doesn't block
+# anything – a red ❌ here means something needs fixing.
+on:
+  push:
+    branches: ['**']
+
+permissions:
+  contents: read
+
+jobs:
+  room-client-copies:
+    name: room_client.gd copies match lib/
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          status=0
+          for f in games/*/net/room_client.gd; do
+            [ -f "$f" ] || continue
+            if cmp -s lib/multiplayer/room_client.gd "$f"; then
+              echo "ok  $f"
+            else
+              echo "::error file=$f::differs from lib/multiplayer/room_client.gd – copy the master version over it (or update the master and every copy)"
+              status=1
+            fi
+          done
+          exit $status
+
+  games:
+    name: Games load without script errors
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: ~/.local/share/godot-*
+          key: godot-check-${{ hashFiles('.github/workflows/web.yml') }}
+      # Same script Claude runs in cloud sessions (installs Godot if needed).
+      - run: bash tools/check.sh $(for p in games/*/project.godot; do basename "$(dirname "$p")"; done)
+
+  server-typecheck:
+    name: Room server typechecks
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run check
