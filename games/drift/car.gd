@@ -57,6 +57,7 @@ const DRIFT_ENTER_SPEED := 6.0   # m/s
 const DRIFT_EXIT_ANGLE := 0.07   # below this (and no arrow held) it grips again
 const DRIFT_EXIT_SPEED := 4.0
 const DRIFT_ROTATE := 1.2        # rad/s the arrows turn the nose
+const DRIFT_RETURN := 0.3        # rad/s (~17 deg/s) the nose drifts back straight with no arrow held
 const DRIFT_MAX_ANGLE := 1.25    # rad (~72 deg)
 const DRIFT_TURN_G := 1.15       # how hard the path bends at a big angle (in g)
 const DRIFT_SCRUB := 0.35        # speed lost to sliding sideways (in g at 90 deg)
@@ -367,8 +368,10 @@ func _drift_step(dt: float) -> void:
 	var path := atan2(vel.y, vel.x)
 	var grip := 1.0 if on_road else GRASS_GRIP
 
-	# Rotation: only the arrows. Nothing held = the angle stays where it is.
+	# Rotation: only the arrows. Nothing held = slowly straightens out.
 	_beta_carry *= exp(-4.0 * dt)
+	if absf(steer_input) < 0.01:
+		beta = move_toward(beta, 0.0, DRIFT_RETURN * dt)
 	beta = clampf(beta + (steer_input * DRIFT_ROTATE + _beta_carry) * dt, -DRIFT_MAX_ANGLE, DRIFT_MAX_ANGLE)
 
 	# The path bends toward where the nose points: more angle = tighter line.
@@ -444,9 +447,10 @@ func _update_visuals(delta: float) -> void:
 	for i in _spinners.size():
 		_spinners[i].rotation.x = _spin_angle_front if i < 2 else _spin_angle_rear
 	# body roll and pitch
-	var k := 1.0 - exp(-delta * 6.0)
-	_body.rotation.z = lerpf(_body.rotation.z, clampf(accel_y * 0.009, -0.08, 0.08), k)
-	_body.rotation.x = lerpf(_body.rotation.x, clampf(accel_x * 0.006, -0.05, 0.05), k)
+	# stiff suspension: a little body roll and pitch, settling quickly
+	var k := 1.0 - exp(-delta * 14.0)
+	_body.rotation.z = lerpf(_body.rotation.z, clampf(accel_y * 0.003, -0.025, 0.025), k)
+	_body.rotation.x = lerpf(_body.rotation.x, clampf(accel_x * 0.002, -0.015, 0.015), k)
 	var smoking := rear_slip > 4.0 and on_road
 	for s in _smoke:
 		s.emitting = smoking
