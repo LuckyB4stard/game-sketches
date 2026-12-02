@@ -11,9 +11,9 @@ const HudScript = preload("res://hud.gd")
 ## follow_vel: 0 = sits behind the car's nose, 1 = sits behind where the car
 ## is going (shows the car side-on in a drift). lag: higher = snappier.
 const CAMS := [
-	{"name": "Chase", "dist": 6.2, "height": 2.2, "look": 0.9, "follow_vel": 0.7, "lag": 3.5, "fov": 70.0},
-	{"name": "Close", "dist": 4.6, "height": 1.5, "look": 0.8, "follow_vel": 0.0, "lag": 10.0, "fov": 75.0},
-	{"name": "Wide", "dist": 11.0, "height": 5.5, "look": 0.0, "follow_vel": 0.85, "lag": 2.0, "fov": 60.0},
+	{"name": "Chase", "dist": 4.6, "height": 1.7, "look": 0.9, "follow_vel": 0.7, "lag": 3.5, "fov": 70.0},
+	{"name": "Close", "dist": 3.6, "height": 1.3, "look": 0.8, "follow_vel": 0.0, "lag": 10.0, "fov": 75.0},
+	{"name": "Wide", "dist": 8.0, "height": 4.0, "look": 0.0, "follow_vel": 0.85, "lag": 2.0, "fov": 60.0},
 	{"name": "Top", "dist": 7.0, "height": 32.0, "look": 0.0, "follow_vel": 0.6, "lag": 2.0, "fov": 55.0},
 ]
 const SKID_MAX := 3000
@@ -130,6 +130,9 @@ func _make_ui() -> void:
 	var reset := _button("Reset")
 	reset.pressed.connect(func() -> void: _reset_car(track_index))
 	bar.add_child(reset)
+	var restart := _button("Restart")
+	restart.pressed.connect(_restart)
+	bar.add_child(restart)
 
 
 func _button(text: String) -> Button:
@@ -152,6 +155,18 @@ func _unhandled_input(event: InputEvent) -> void:
 			_next_camera()
 		elif event.physical_keycode == KEY_R:
 			_reset_car(track_index)
+
+
+## Back to the start: car on the start point, tyre marks and score cleared.
+func _restart() -> void:
+	skid_next = 0
+	skid_used = 0
+	skids.visible_instance_count = 0
+	hud.drift_total = 0.0
+	hud.drift_best = 0.0
+	hud.drift_flash = ""
+	drift_idle = 0.0
+	_reset_car(0)
 
 
 func _reset_car(i: int) -> void:
@@ -203,7 +218,7 @@ func _place_camera(delta: float, snap: bool) -> void:
 
 	var car3 := Vector3(car.pos.x, 0.0, car.pos.y)
 	var dir := Vector3(cos(cam_yaw), 0.0, sin(cam_yaw))
-	var dist: float = float(c["dist"]) + speed * 0.04
+	var dist: float = float(c["dist"]) + speed * 0.02
 	var want: Vector3 = car3 - dir * dist + Vector3.UP * float(c["height"])
 	cam_pos = want if snap else cam_pos.lerp(want, 1.0 - exp(-12.0 * delta))
 	camera.global_position = cam_pos

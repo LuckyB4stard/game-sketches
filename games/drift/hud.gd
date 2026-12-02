@@ -58,17 +58,21 @@ func _notification(what: int) -> void:
 
 func _input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch:
+		# Phones also send each touch as a fake mouse click; once we know it's
+		# a touch screen, drop any mouse press so it can't stay held down.
 		_touch_seen = true
+		_mouse_down = false
 		if event.pressed:
 			_touches[event.index] = event.position
 		else:
 			_touches.erase(event.index)
 	elif event is InputEventScreenDrag:
 		_touches[event.index] = event.position
-	elif not _touch_seen and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
-		_mouse_down = event.pressed
-		_mouse_pos = event.position
-	elif not _touch_seen and event is InputEventMouseMotion:
+	elif event is InputEventMouse:
+		if _touch_seen or event.device == InputEvent.DEVICE_ID_EMULATION:
+			return   # touch already handled above
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+			_mouse_down = event.pressed
 		_mouse_pos = event.position
 
 
@@ -177,7 +181,7 @@ func _draw() -> void:
 
 func _draw_dash(s: Vector2) -> void:
 	# rev bar
-	var bar := Rect2(s.x * 0.5 - 220, 22, 440, 22)
+	var bar := Rect2(s.x * 0.5 - 220, 96, 440, 22)
 	draw_rect(bar, Color(0, 0, 0, 0.5))
 	var frac := clampf(rpm / limit_rpm, 0.0, 1.0)
 	var col := Color(0.3, 0.9, 0.4)
@@ -188,9 +192,9 @@ func _draw_dash(s: Vector2) -> void:
 	draw_rect(Rect2(bar.position, Vector2(bar.size.x * frac, bar.size.y)), col)
 	draw_rect(bar, Color(1, 1, 1, 0.6), false, 2)
 	# speed and gear
-	_text(Vector2(s.x * 0.5 - 220, 110), str(int(speed_kmh)), 60, 200, Color.WHITE, HORIZONTAL_ALIGNMENT_RIGHT)
-	_text(Vector2(s.x * 0.5 - 12, 110), "km/h", 26, 100, Color(0.8, 0.8, 0.8), HORIZONTAL_ALIGNMENT_LEFT)
-	_text(Vector2(s.x * 0.5 + 90, 110), gear_text, 60, 130, Color(1, 0.85, 0.3), HORIZONTAL_ALIGNMENT_LEFT)
+	_text(Vector2(s.x * 0.5 - 220, 182), str(int(speed_kmh)), 60, 200, Color.WHITE, HORIZONTAL_ALIGNMENT_RIGHT)
+	_text(Vector2(s.x * 0.5 - 12, 182), "km/h", 26, 100, Color(0.8, 0.8, 0.8), HORIZONTAL_ALIGNMENT_LEFT)
+	_text(Vector2(s.x * 0.5 + 90, 182), gear_text, 60, 130, Color(1, 0.85, 0.3), HORIZONTAL_ALIGNMENT_LEFT)
 	# drift
 	var right := s.x - 24.0
 	if drift_points > 0.0:
