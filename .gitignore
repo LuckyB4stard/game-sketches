@@ -3,3 +3,9 @@ build/
 node_modules/
 .wrangler/
 worker-configuration.d.ts
+
+# Local secrets: never commit
+.env
+.env.*
+.dev.vars
+.dev.vars.*
