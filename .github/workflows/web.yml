@@ -16,7 +16,7 @@ concurrency:
 env:
   GODOT_VERSION: "4.7.2"
   # Bump to force every game to rebuild.
-  SITE_CACHE_VERSION: "1"
+  SITE_CACHE_VERSION: "2"
 
 jobs:
   build:
@@ -68,6 +68,14 @@ jobs:
           mkdir site && : > site/.hashes
           items=""; built=""; skipped=""; failed=""
 
+          # All games share one copy of the engine (~38 MB) in engine/<version>/,
+          # see .github/scripts/share_engine.sh. Without it, rebuild everything.
+          if [ -d "prev/engine/$GODOT_VERSION" ]; then
+            mkdir -p site/engine && mv "prev/engine/$GODOT_VERSION" site/engine/
+          else
+            : > prev/.hashes
+          fi
+
           for proj in games/*/project.godot; do
             dir=$(dirname "$proj"); name=$(basename "$dir")
             # Git's fingerprint of the folder: changes when any file in it changes.
@@ -87,6 +95,7 @@ jobs:
             godot --headless --path "$dir" --import || true
             if godot --headless --path "$dir" --export-release "Web" "$PWD/site/$name/index.html" \
                && [ -f "site/$name/index.html" ]; then
+              bash .github/scripts/share_engine.sh site "$name" "$GODOT_VERSION"
               echo "$name $hash" >> site/.hashes
               items="$items<li><a href=\"$name/\">$name</a></li>"
               built="$built $name"

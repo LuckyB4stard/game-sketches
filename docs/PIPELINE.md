@@ -40,6 +40,16 @@ A change is playable about 3 minutes after Claude pushes.
 - If a game fails to build but an older build exists, the old one stays
   online, the index marks it ⚠️, and its hash isn't recorded, so it is
   retried next run. A brand-new game that fails shows ❌.
+- **Shared engine**: the engine files (`index.wasm` ~38 MB, `index.js`, two
+  audio worklets) are identical for every game built with the same Godot
+  version. `.github/scripts/share_engine.sh` moves them to
+  `engine/<GODOT_VERSION>/` on the site and patches each game's index.html:
+  the `<script src>` and `"executable"` point to `../engine/<v>/index`, and
+  `"mainPack":"index.pck"` is added, because otherwise the loader looks for
+  the pck next to the engine. A game folder is then ~60–90 KB. If a game's
+  engine files ever differ from the shared copy, it keeps its own (with a
+  warning). If the restored cache has no `engine/<v>/`, everything is
+  rebuilt.
 - The run summary lists Built / Unchanged / Failed games.
 - To force a full rebuild, bump `SITE_CACHE_VERSION`. Changing
   `GODOT_VERSION` does it automatically. GitHub evicts caches after 7 days
@@ -134,6 +144,9 @@ the new editor, or accept that Godot converts them on import.
 - **The default font has no symbols or emoji** (♠ ♥ ★ ✓ ⚠). Draw shapes
   (see `games/highcard/card_view.gd`) or use text.
 - **JSON numbers arrive in GDScript as floats**: use `int()`.
+- **The web loader resolves everything from `"executable"`**: the wasm, the
+  JS, the audio worklets and, without `"mainPack"`, the game's pck too. The
+  shared-engine patch sets both.
 - **`class_name` needs an import first**: CI runs `godot --import` before
   exporting. For local headless runs, import first too.
 
@@ -161,11 +174,9 @@ the new editor, or accept that Godot converts them on import.
 
 ## Open issues and ideas
 
-- **GitHub Pages ~1 GB site limit.** Every game ships its own engine:
-  `index.wasm` is ~38 MB, plus ~0.3 MB of JS, so the limit arrives at
-  roughly **25 games**. The fix is one shared copy of the engine files that
-  every game's page points to (patch the exported index.html in web.yml),
-  or deleting or archiving old sketches.
+- **GitHub Pages ~1 GB site limit**: solved by the shared engine. The site
+  is ~38 MB of engine plus well under 0.1 MB per game, so this only matters
+  again for games with big assets (audio, large textures).
 - **room_client copies can drift.** After changing the master copy, copy it
   to every `games/*/net/room_client.gd`. A CI check (diff the copies) would
   catch drift.
