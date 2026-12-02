@@ -20,7 +20,7 @@ signal error_received(message: String, fatal: bool)
 signal online_changed(is_online: bool)
 
 ## Address of the room server. The same for every game.
-const DEFAULT_SERVER := "wss://game-rooms.REPLACE_ME.workers.dev"
+const DEFAULT_SERVER := "wss://game-rooms.ilijasoskic19.workers.dev"
 
 ## Server-side game id: the key in server/src/games/index.ts (use the game folder name).
 @export var game_id := ""
