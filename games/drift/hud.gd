@@ -2,8 +2,12 @@ extends Control
 ## On-screen pedals and steering (multi-touch) plus the dashboard.
 ## Left thumb: CLUTCH above the two steering arrows. Right thumb: BRAKE, GAS.
 ## Keyboard extra: arrows / WASD, Space = clutch.
+## Edit mode (the "Controls" button): drag the controls around. The layout is
+## saved in user:// (in the browser that's IndexedDB, so it survives reloads).
 
 const PAD := 24.0
+const SAVE_PATH := "user://controls.cfg"
+const TOP_BAR := 90.0   # keep controls below the top buttons
 
 # read by main every frame
 var gas := 0.0
@@ -23,6 +27,7 @@ var drift_total := 0.0
 var drift_best := 0.0
 var drift_flash := ""
 var hint_time := 10.0
+var editing := false
 
 var _touches := {}          # touch index -> position
 var _touch_seen := false    # once a real touch arrives, ignore the mouse
@@ -30,11 +35,14 @@ var _mouse_down := false
 var _mouse_pos := Vector2.ZERO
 var _rects := {}
 var _down := {}
+var _saved := {}            # control name -> centre as a fraction of the screen
+var _drags := {}            # pointer id -> [control name, grab offset]
 
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_load_layout()
 	resized.connect(_layout)
 	_layout()
 
@@ -48,6 +56,77 @@ func _layout() -> void:
 		"gas": Rect2(s.x - PAD - 170, s.y - PAD - 320, 170, 320),
 		"brake": Rect2(s.x - PAD - 370, s.y - PAD - 220, 180, 220),
 	}
+	for key in _saved:
+		if _rects.has(key):
+			var r: Rect2 = _rects[key]
+			var frac: Vector2 = _saved[key]
+			_rects[key] = _clamped(Rect2(frac * s - r.size * 0.5, r.size))
+
+
+func _clamped(r: Rect2) -> Rect2:
+	var s := size
+	r.position.x = clampf(r.position.x, 0.0, maxf(0.0, s.x - r.size.x))
+	r.position.y = clampf(r.position.y, TOP_BAR, maxf(TOP_BAR, s.y - r.size.y))
+	return r
+
+
+# ------------------------------------------------------------------ editing
+
+func set_editing(on: bool) -> void:
+	editing = on
+	_drags.clear()
+	if not on:
+		_save_layout()
+	queue_redraw()
+
+
+func reset_layout() -> void:
+	_saved.clear()
+	_layout()
+	_save_layout()
+	queue_redraw()
+
+
+func _load_layout() -> void:
+	var cfg := ConfigFile.new()
+	if cfg.load(SAVE_PATH) != OK:
+		return
+	for key in cfg.get_section_keys("layout") if cfg.has_section("layout") else PackedStringArray():
+		var v = cfg.get_value("layout", key)
+		if v is Vector2:
+			_saved[key] = v
+
+
+func _save_layout() -> void:
+	var s := size
+	if s.x <= 0.0 or s.y <= 0.0:
+		return
+	var cfg := ConfigFile.new()
+	for key in _rects:
+		var r: Rect2 = _rects[key]
+		_saved[key] = r.get_center() / s
+		cfg.set_value("layout", key, _saved[key])
+	cfg.save(SAVE_PATH)
+
+
+func _drag_start(id: int, p: Vector2) -> void:
+	if not editing:
+		return
+	for key in ["gas", "brake", "clutch", "left", "right"]:
+		var r: Rect2 = _rects[key]
+		if r.has_point(p):
+			_drags[id] = [key, r.position - p]
+			return
+
+
+func _drag_move(id: int, p: Vector2) -> void:
+	if not _drags.has(id):
+		return
+	var key: String = _drags[id][0]
+	var offset: Vector2 = _drags[id][1]
+	var r: Rect2 = _rects[key]
+	_rects[key] = _clamped(Rect2(p + offset, r.size))
+	queue_redraw()
 
 
 func _notification(what: int) -> void:
@@ -64,20 +143,36 @@ func _input(event: InputEvent) -> void:
 		_mouse_down = false
 		if event.pressed:
 			_touches[event.index] = event.position
+			_drag_start(event.index, event.position)
 		else:
 			_touches.erase(event.index)
+			_drags.erase(event.index)
 	elif event is InputEventScreenDrag:
 		_touches[event.index] = event.position
+		_drag_move(event.index, event.position)
 	elif event is InputEventMouse:
 		if _touch_seen or event.device == InputEvent.DEVICE_ID_EMULATION:
 			return   # touch already handled above
+		_mouse_pos = event.position
 		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 			_mouse_down = event.pressed
-		_mouse_pos = event.position
+			if event.pressed:
+				_drag_start(-1, event.position)
+			else:
+				_drags.erase(-1)
+		elif event is InputEventMouseMotion:
+			_drag_move(-1, event.position)
 
 
 ## Works out pedal and steering state from touches and keys.
 func read_controls() -> void:
+	if editing:
+		gas = 0.0
+		brake = 0.0
+		clutch = false
+		steer = 0.0
+		_down.clear()
+		return
 	var spots: Array[Vector2] = []
 	for p in _touches.values():
 		spots.append(p)
@@ -147,6 +242,8 @@ func _draw() -> void:
 		_text(Vector2(0, s.y * 0.45 + 70), "(and turn off rotation lock)", 32, s.x, Color(0.7, 0.7, 0.7))
 		return
 
+	if editing:
+		draw_rect(Rect2(Vector2.ZERO, s), Color(0, 0, 0, 0.45))
 	var orange := Color(1.0, 0.55, 0.1, 0.75)
 	var red := Color(0.9, 0.2, 0.15, 0.75)
 	var blue := Color(0.2, 0.55, 1.0, 0.75)
@@ -168,6 +265,17 @@ func _draw() -> void:
 		var y := r.position.y + 50 + i * 30
 		draw_line(Vector2(r.position.x + 35, y), Vector2(r.end.x - 35, y), Color(1, 1, 1, 0.25), 4)
 	_text(Vector2(r.position.x, r.end.y - 50), "GAS", 42, r.size.x)
+
+	if editing:
+		var held := {}
+		for d in _drags.values():
+			held[d[0]] = true
+		for key in _rects:
+			var er: Rect2 = _rects[key]
+			draw_rect(er.grow(6), Color(1, 0.9, 0.2) if held.has(key) else Color(1, 1, 1, 0.8), false, 4)
+		_text(Vector2(0, s.y * 0.3), "PAUSED - drag the controls where you like them", 34, s.x)
+		_text(Vector2(0, s.y * 0.3 + 44), "Tap Done to save", 28, s.x, Color(0.85, 0.85, 0.85))
+		return
 
 	_draw_dash(s)
 

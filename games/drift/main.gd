@@ -23,6 +23,8 @@ var car: CarScript
 var hud: HudScript
 var camera: Camera3D
 var cam_button: Button
+var edit_button: Button
+var default_button: Button
 
 var cam_mode := 0
 var cam_yaw := 0.0
@@ -133,6 +135,14 @@ func _make_ui() -> void:
 	var restart := _button("Restart")
 	restart.pressed.connect(_restart)
 	bar.add_child(restart)
+	edit_button = _button("Controls")
+	edit_button.custom_minimum_size.x = 150
+	edit_button.pressed.connect(_toggle_edit)
+	bar.add_child(edit_button)
+	default_button = _button("Default")
+	default_button.pressed.connect(func() -> void: hud.reset_layout())
+	default_button.visible = false
+	bar.add_child(default_button)
 
 
 func _button(text: String) -> Button:
@@ -142,6 +152,13 @@ func _button(text: String) -> Button:
 	b.custom_minimum_size = Vector2(130, 64)
 	b.add_theme_font_size_override("font_size", 28)
 	return b
+
+
+## Edit mode: game paused, controls can be dragged around.
+func _toggle_edit() -> void:
+	hud.set_editing(not hud.editing)
+	edit_button.text = "Done" if hud.editing else "Controls"
+	default_button.visible = hud.editing
 
 
 func _next_camera() -> void:
@@ -181,6 +198,8 @@ func _reset_car(i: int) -> void:
 func _process(delta: float) -> void:
 	delta = minf(delta, 0.05)
 	hud.read_controls()
+	if hud.editing:
+		return   # paused while moving the controls
 	car.gas = hud.gas
 	car.brake = hud.brake
 	car.clutch = hud.clutch
