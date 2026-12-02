@@ -7,6 +7,8 @@ into main and published to GitHub Pages (one page per game, plus an index).
 - `template/` – starter Godot project. Don't edit unless asked.
 - `games/<name>/` – one complete Godot project per game (own project.godot).
 - `.github/workflows/` – build + auto-merge. Don't edit unless asked.
+- `server/` – room server for multiplayer games (see below).
+- `lib/multiplayer/room_client.gd` – Godot client for that server.
 
 ## Rules
 - Godot 4.7, GDScript, Godot 4 syntax only (CharacterBody2D, @export,
@@ -23,4 +25,40 @@ into main and published to GitHub Pages (one page per game, plus an index).
 - You can't run the game, so double-check node paths, signal names and
   scene/script references. When unsure, build nodes in code rather than
   writing complex .tscn files.
+- The default font has no symbols or emoji (♠ ♥ ★ ✓ ⚠ ...): draw shapes or
+  use plain text. games/highcard/card_view.gd draws card suits as shapes.
 - Commit and push when done. No pull request needed.
+
+## Multiplayer games
+Turn-based games where each player uses their own phone. One shared room
+server (`server/`, a Cloudflare Worker + one Durable Object per room) holds
+every room's state; Cloudflare deploys it automatically when `server/`
+changes on main. `games/highcard` is the reference example – copy its
+patterns (menu, invite button, rejoin, redraw from view).
+
+A multiplayer game has two parts:
+1. **Rules on the server**: `server/src/games/<name>.ts`, registered in
+   `server/src/games/index.ts` under the game's folder name. Implement
+   `GameRules` from `server/src/rules.ts`:
+   - The server is the authority: validate every action and throw
+     `RuleError("...")` for illegal moves (shown to that player only).
+   - `view(state, playerId)` is all that player's phone receives – never
+     include other players' hidden information (hands, the deck, ...).
+   - Use `ctx.shuffle` / `ctx.random`; keep state JSON-serializable and
+     return new state from `action` rather than mutating.
+   - Don't change `server/src/index.ts` or `rules.ts` unless asked.
+2. **The Godot game**: copy `lib/multiplayer/room_client.gd` to
+   `games/<name>/net/room_client.gd`. Create a `RoomClient` in code, set
+   `game_id` to the folder name, and redraw the whole screen from `view`
+   on every `state_changed`. Send moves with `send_action({...})`. No game
+   logic on the client beyond what's needed for display.
+   - JSON numbers arrive as floats: use `int()`.
+   - Text input: use `client.browser_prompt(...)`; LineEdit doesn't open the
+     phone keyboard in web builds.
+   - Reading the room from the link, reconnecting, and keep-alive are
+     handled by RoomClient.
+
+Testing: open the game on two devices, or in two browser tabs with `&p=2`
+added to the second tab's link (gives that tab a separate player).
+Locally (PC): `cd server && npm install && npm run dev`, then run the game
+with `-- --server=ws://127.0.0.1:8787`.
