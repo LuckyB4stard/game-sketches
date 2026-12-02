@@ -4,6 +4,8 @@ extends Control
 ## highest rank wins. The rules run on the server: server/src/games/highcard.ts.
 ## The whole UI is built in code.
 
+const Share = preload("res://share/share.gd")
+
 var client: RoomClient
 
 var _menu: VBoxContainer
@@ -259,6 +261,11 @@ func _build_ui() -> void:
 	_menu.add_child(_button("Join with code", _on_join))
 	_rejoin_btn = _button("Rejoin", _on_rejoin)
 	_menu.add_child(_rejoin_btn)
+	var share := Button.new()
+	share.text = "Share game"
+	share.custom_minimum_size = Vector2(0, 110)
+	Share.attach(share, "High Card")
+	_menu.add_child(share)
 
 	# Game
 	_game = VBoxContainer.new()
