@@ -6,12 +6,16 @@ extends Node3D
 const ROAD_W := 14.0
 const KERB_W := 1.2
 const STEP := 2.0
+# A compact drift course (~850 m): long opening sweeper, tight hairpin,
+# a looping right-hander, a long sweeper and an S-section back to the start.
 const CONTROL := [
-	Vector2(0, 0), Vector2(140, 0), Vector2(200, 25), Vector2(215, 85),
-	Vector2(175, 130), Vector2(115, 125), Vector2(80, 165), Vector2(100, 225),
-	Vector2(170, 245), Vector2(240, 225), Vector2(300, 255), Vector2(310, 330),
-	Vector2(255, 375), Vector2(130, 370), Vector2(30, 340), Vector2(-45, 285),
-	Vector2(-60, 205), Vector2(-25, 150), Vector2(-65, 90), Vector2(-55, 30),
+	Vector2(0, 0), Vector2(55, 0), Vector2(90, 12), Vector2(108, 40),
+	Vector2(102, 72), Vector2(78, 88), Vector2(50, 86), Vector2(32, 100),
+	Vector2(30, 128), Vector2(48, 148), Vector2(78, 152), Vector2(100, 140),
+	Vector2(125, 135), Vector2(150, 150), Vector2(158, 178), Vector2(140, 200),
+	Vector2(100, 206), Vector2(45, 202), Vector2(5, 192), Vector2(-22, 168),
+	Vector2(-28, 140), Vector2(-12, 115), Vector2(-20, 88), Vector2(-38, 60),
+	Vector2(-38, 30), Vector2(-25, 8),
 ]
 
 var points := PackedVector2Array()   # centre line, one point every STEP m
@@ -131,15 +135,15 @@ func _flat_mat(c: Color) -> StandardMaterial3D:
 
 func _make_ground() -> void:
 	var plane := PlaneMesh.new()
-	plane.size = Vector2(1600, 1600)
+	plane.size = Vector2(900, 900)
 	var m := _flat_mat(Color.WHITE)
 	m.albedo_texture = _noise_texture(128, Color(0.24, 0.38, 0.15), 0.6, 0.12, 0.05, 3)
-	m.uv1_scale = Vector3(160, 160, 1)   # 10 m per tile
+	m.uv1_scale = Vector3(90, 90, 1)   # 10 m per tile
 	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	var mi := MeshInstance3D.new()
 	mi.mesh = plane
 	mi.material_override = m
-	mi.position = Vector3(125, -0.05, 185)
+	mi.position = Vector3(60, -0.05, 100)
 	add_child(mi)
 
 
@@ -249,9 +253,9 @@ func _make_scenery() -> void:
 	var trees: Array[Transform3D] = []
 	var tree_cols := PackedColorArray()
 	var tries := 0
-	while trees.size() < 450 and tries < 3000:
+	while trees.size() < 380 and tries < 3000:
 		tries += 1
-		var p := Vector2(rng.randf_range(-220, 470), rng.randf_range(-170, 540))
+		var p := Vector2(rng.randf_range(-170, 290), rng.randf_range(-130, 330))
 		if _distance_to_road(p) < half + 9.0:
 			continue
 		var s := rng.randf_range(0.7, 1.5)
@@ -308,7 +312,7 @@ func _make_scenery() -> void:
 	tries = 0
 	while blocks.size() < 30 and tries < 2000:
 		tries += 1
-		var p := Vector2(rng.randf_range(-250, 500), rng.randf_range(-200, 570))
+		var p := Vector2(rng.randf_range(-220, 340), rng.randf_range(-180, 380))
 		if _distance_to_road(p) < half + 30.0:
 			continue
 		var sz := Vector3(rng.randf_range(10, 30), rng.randf_range(6, 22), rng.randf_range(10, 30))

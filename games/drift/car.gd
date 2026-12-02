@@ -18,7 +18,7 @@ const WHEEL_R := 0.31
 const TRACK_HALF := 0.78       # half the distance between left and right wheels
 
 const MU_FRONT := 1.1          # tyre grip (x load)
-const MU_REAR := 1.0
+const MU_REAR := 0.9
 const SLIDE_GRIP := 0.85       # rear grip once it's sliding (keeps drifts going)
 const MIN_SIDE_GRIP := 0.4     # spinning rear tyres keep this much side grip
 const CORNER_FRONT := 80000.0  # cornering stiffness (N per unit slip)
@@ -52,13 +52,15 @@ const PAINT := Color(0.95, 0.5, 0.08)
 
 # Drift mode: once the car is sliding, the arrows rotate it and gas/brake
 # only change its speed (the car works the throttle for you).
-const DRIFT_ENTER_ANGLE := 0.2   # rad (~11 deg) of slide that starts drift mode
-const DRIFT_ENTER_SPEED := 6.0   # m/s
+const DRIFT_ENTER_ANGLE := 0.17  # rad (~10 deg) of slide that starts drift mode
+const DRIFT_ENTER_SPEED := 4.0   # m/s
 const DRIFT_EXIT_ANGLE := 0.07   # below this (and no arrow held) it grips again
-const DRIFT_EXIT_SPEED := 4.0
-const DRIFT_ROTATE := 1.2        # rad/s the arrows turn the nose
+const DRIFT_EXIT_SPEED := 3.0
+const DRIFT_ROTATE := 1.7        # rad/s the arrows turn the nose
 const DRIFT_RETURN := 0.3        # rad/s (~17 deg/s) the nose drifts back straight with no arrow held
-const DRIFT_MAX_ANGLE := 1.25    # rad (~72 deg)
+const DRIFT_UNSTABLE := 1.2      # rad (~69 deg): past this the car keeps rotating by itself
+const DRIFT_TIP := 2.5           # how fast it runs away past DRIFT_UNSTABLE (rad/s per rad)
+const DRIFT_SPIN_ANGLE := 1.75   # rad (~100 deg): past this you've spun out
 const DRIFT_TURN_G := 1.15       # how hard the path bends at a big angle (in g)
 const DRIFT_SCRUB := 0.35        # speed lost to sliding sideways (in g at 90 deg)
 const DRIFT_BRAKE := 6.0         # m/s^2
@@ -91,6 +93,7 @@ var drifting := false
 var beta := 0.0                # drift mode: nose angle from travel (+ = right)
 var _beta_carry := 0.0         # rotation still going when drift mode started
 var _calm := 0.0
+var _spin_timer := 0.0         # after a spin-out: no assists for a moment
 var _clutch_was_in := false
 var _rev_timer := 0.0
 
@@ -139,6 +142,7 @@ func drift_angle() -> float:
 
 func simulate(delta: float) -> void:
 	_update_modes(delta)
+	_spin_timer = maxf(0.0, _spin_timer - delta)
 	limiter = false
 	if drifting:
 		_drift_step(delta)
@@ -272,7 +276,7 @@ func _step(dt: float) -> void:
 	yaw_rate += torque / INERTIA * dt
 	yaw_rate *= exp(-YAW_DAMP * dt)
 	# Anti-spin assist: past ASSIST_ANGLE, nudge the nose back toward travel.
-	if vel.length() > 4.0:
+	if vel.length() > 4.0 and _spin_timer <= 0.0:
 		var ang := wrapf(atan2(vel.y, vel.x) - heading, -PI, PI)
 		var excess := absf(ang) - ASSIST_ANGLE
 		if excess > 0.0 and absf(ang) < 2.4:
@@ -354,10 +358,10 @@ func _maybe_start_drift(path_rate: float) -> void:
 	if reversing or speed < DRIFT_ENTER_SPEED or vel.dot(forward()) <= 0.0 or slide < 0.6:
 		return
 	var ang := -drift_angle()
-	if absf(ang) < DRIFT_ENTER_ANGLE:
+	if absf(ang) < DRIFT_ENTER_ANGLE or absf(ang) > DRIFT_SPIN_ANGLE or _spin_timer > 0.0:
 		return
 	drifting = true
-	beta = clampf(ang, -DRIFT_MAX_ANGLE, DRIFT_MAX_ANGLE)
+	beta = ang
 	# keep some of the swing the car already had, so the entry feels natural
 	_beta_carry = clampf(yaw_rate - path_rate, -1.5, 1.5)
 	_calm = 0.0
@@ -370,9 +374,13 @@ func _drift_step(dt: float) -> void:
 
 	# Rotation: only the arrows. Nothing held = slowly straightens out.
 	_beta_carry *= exp(-4.0 * dt)
-	if absf(steer_input) < 0.01:
+	var excess := absf(beta) - DRIFT_UNSTABLE
+	if excess > 0.0:
+		# Over-rotated: it keeps swinging round unless you counter-steer hard.
+		beta += signf(beta) * excess * DRIFT_TIP * dt
+	elif absf(steer_input) < 0.01:
 		beta = move_toward(beta, 0.0, DRIFT_RETURN * dt)
-	beta = clampf(beta + (steer_input * DRIFT_ROTATE + _beta_carry) * dt, -DRIFT_MAX_ANGLE, DRIFT_MAX_ANGLE)
+	beta += (steer_input * DRIFT_ROTATE + _beta_carry) * dt
 
 	# The path bends toward where the nose points: more angle = tighter line.
 	var lat_g := DRIFT_TURN_G * grip * sin(minf(absf(beta) * 1.6, PI / 2.0))
@@ -422,7 +430,14 @@ func _drift_step(dt: float) -> void:
 		_calm += dt
 	else:
 		_calm = 0.0
-	if _calm > 0.15 or speed < DRIFT_EXIT_SPEED:
+	if absf(beta) > DRIFT_SPIN_ANGLE:
+		# Spun out: hand over to the normal physics, still rotating.
+		drifting = false
+		_spin_timer = 1.5
+		yaw_rate = path_rate + signf(beta) * maxf(DRIFT_ROTATE, absf(yaw_rate - path_rate))
+		wheel_v = maxf(vx, 0.0)
+		slide = 1.0
+	elif _calm > 0.15 or speed < DRIFT_EXIT_SPEED:
 		drifting = false
 		yaw_rate = path_rate
 		wheel_v = vx
