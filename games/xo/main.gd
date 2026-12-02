@@ -38,6 +38,12 @@ var flash_color := Color.WHITE
 var time := 0.0
 var font: Font
 
+# Sound: every effect is synthesised in code at startup (no audio files).
+const RATE := 22050
+var sounds := {}
+var players: Array[AudioStreamPlayer] = []
+var next_player := 0
+
 var board_rect := Rect2()
 var cell_size := 100.0
 var base_xf := Transform2D.IDENTITY
@@ -45,6 +51,7 @@ var base_xf := Transform2D.IDENTITY
 
 func _ready() -> void:
 	font = ThemeDB.fallback_font
+	_build_sounds()
 	_reset()
 
 
@@ -79,6 +86,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if game_over:
 		if end_time > restart_lock:
+			_sfx("whoosh", 1.0, -4.0)
 			_reset()
 		return
 	if not board_rect.has_point(event.position):
@@ -92,6 +100,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		cell_wobble[i] = 1.0
 		_add_trauma(0.25)
 		_vibrate(15)
+		_sfx("bonk", randf_range(0.9, 1.1))
 		return
 	_place(i)
 
@@ -108,6 +117,8 @@ func _place(i: int) -> void:
 	flash = 0.15
 	flash_color = col
 	_vibrate(30)
+	_sfx("place_x" if turn == 1 else "place_o", randf_range(0.92, 1.08))
+	_sfx("thump", randf_range(0.9, 1.1), -2.0)
 
 	var line := _check_win()
 	if line.size() > 0:
@@ -153,6 +164,7 @@ func _win_burst(idx: int, col: Color) -> void:
 	_ring(c, col, cell_size * 1.6, 0.5)
 	_add_trauma(0.55)
 	_vibrate(40)
+	_sfx("boom", 0.8 + 0.2 * win_line.find(idx), -3.0)
 
 
 func _win_finale(col: Color) -> void:
@@ -166,6 +178,8 @@ func _win_finale(col: Color) -> void:
 	flash = 0.9
 	flash_color = Color.WHITE
 	_vibrate(250)
+	_sfx("big_boom", 1.0, 2.0)
+	_schedule(0.15, _sfx.bind("fanfare", 1.0, -3.0))
 	# The loser's marks get blown away.
 	for j in 9:
 		if board[j] != 0 and board[j] != winner:
@@ -200,6 +214,8 @@ func _tie_finale() -> void:
 	flash = 0.7
 	flash_color = Color(0.8, 0.6, 1.0)
 	_vibrate(200)
+	_sfx("big_boom", 0.85, 1.0)
+	_schedule(0.2, _sfx.bind("sad", 1.0, -3.0))
 
 
 func _end_slowmo() -> void:
@@ -210,6 +226,7 @@ func _shatter(i: int) -> void:
 	if shattered[i] or board[i] == 0:
 		return
 	shattered[i] = true
+	_sfx("shatter", randf_range(0.8, 1.25), -4.0)
 	var c := _cell_center(i)
 	var col := _color(board[i])
 	var r := cell_size * 0.3
@@ -260,6 +277,89 @@ func _schedule(delay: float, f: Callable) -> void:
 
 func _vibrate(ms: int) -> void:
 	Input.vibrate_handheld(ms)
+
+
+# ---------------------------------------------------------------- sound
+
+func _sfx(sound: String, pitch := 1.0, volume_db := 0.0) -> void:
+	if not sounds.has(sound):
+		return
+	var pl := players[next_player]
+	next_player = (next_player + 1) % players.size()
+	pl.stream = sounds[sound]
+	# Sounds drop in pitch during the slow-motion win moment.
+	pl.pitch_scale = pitch * lerpf(0.6, 1.0, Engine.time_scale)
+	pl.volume_db = volume_db
+	pl.play()
+
+
+func _build_sounds() -> void:
+	for n in 16:
+		var pl := AudioStreamPlayer.new()
+		add_child(pl)
+		players.append(pl)
+	#                       dur   f_start f_end noise decay square lowpass
+	sounds["place_x"] = _synth(0.18, 900.0, 450.0, 0.1, 2.0, true, 0.5)
+	sounds["place_o"] = _synth(0.2, 500.0, 760.0, 0.05, 2.0, false, 0.7)
+	sounds["thump"] = _synth(0.25, 140.0, 40.0, 0.4, 3.0, false, 0.2)
+	sounds["bonk"] = _synth(0.16, 150.0, 110.0, 0.0, 1.5, true, 0.25)
+	sounds["boom"] = _synth(0.7, 100.0, 30.0, 0.85, 2.5, false, 0.3)
+	sounds["big_boom"] = _synth(1.8, 80.0, 20.0, 0.9, 1.8, false, 0.2)
+	sounds["shatter"] = _synth(0.35, 2400.0, 1600.0, 0.85, 3.0, false, 0.9)
+	sounds["whoosh"] = _synth(0.4, 300.0, 900.0, 0.95, 1.2, false, 0.08)
+	# C E G C' arpeggio for a win, a sad slide down for a draw.
+	sounds["fanfare"] = _melody([523.3, 659.3, 784.0, 1046.5], [0.1, 0.1, 0.1, 0.45])
+	sounds["sad"] = _melody([392.0, 370.0, 349.2, 311.1], [0.18, 0.18, 0.18, 0.6])
+
+
+## One sweep from f0 to f1 mixed with noise, a fading envelope and a simple
+## low-pass filter that closes over time (makes explosions rumble).
+func _synth(dur: float, f0: float, f1: float, noise: float, decay: float, square: bool, lowpass: float) -> AudioStreamWAV:
+	var n := int(RATE * dur)
+	var data := PackedByteArray()
+	data.resize(n * 2)
+	var phase := 0.0
+	var filtered := 0.0
+	for i in n:
+		var t := float(i) / n
+		phase += f0 * pow(f1 / f0, t) / RATE
+		var tone := sin(phase * TAU)
+		if square:
+			tone = 0.6 if fmod(phase, 1.0) < 0.5 else -0.6
+		var raw := lerpf(tone, randf_range(-1.0, 1.0), noise)
+		filtered += (raw - filtered) * lowpass * (1.0 - 0.7 * t)
+		var env := pow(1.0 - t, decay) * minf(i / (RATE * 0.004), 1.0)
+		data.encode_s16(i * 2, int(clampf(filtered * env * 1.4, -1.0, 1.0) * 32000.0))
+	return _wav(data)
+
+
+## Square-wave notes played one after another.
+func _melody(freqs: Array, durs: Array) -> AudioStreamWAV:
+	var data := PackedByteArray()
+	var offset := 0
+	for k in freqs.size():
+		var f: float = freqs[k]
+		var n := int(RATE * float(durs[k]))
+		data.resize(data.size() + n * 2)
+		var phase := 0.0
+		for i in n:
+			var t := float(i) / n
+			phase += f * (1.0 + 0.01 * sin(i * 0.004)) / RATE
+			var tone := 0.35 if fmod(phase, 1.0) < 0.5 else -0.35
+			tone += 0.15 * sin(phase * TAU * 2.0)
+			var env := minf(i / (RATE * 0.005), 1.0) * (1.0 - t * 0.6)
+			data.encode_s16(offset, int(clampf(tone * env, -1.0, 1.0) * 32000.0))
+			offset += 2
+	return _wav(data)
+
+
+func _wav(data: PackedByteArray) -> AudioStreamWAV:
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = RATE
+	wav.stereo = false
+	wav.data = data
+	return wav
 
 
 # ---------------------------------------------------------------- update
