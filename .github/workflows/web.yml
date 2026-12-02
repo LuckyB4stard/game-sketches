@@ -1,0 +1,71 @@
+name: Build web and deploy
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+env:
+  GODOT_VERSION: "4.7.2"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Godot and export templates
+        run: |
+          BASE=https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable
+          wget -q $BASE/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip
+          wget -q $BASE/Godot_v${GODOT_VERSION}-stable_export_templates.tpz
+          unzip -q Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip
+          sudo mv Godot_v${GODOT_VERSION}-stable_linux.x86_64 /usr/local/bin/godot
+          mkdir -p ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable
+          unzip -q Godot_v${GODOT_VERSION}-stable_export_templates.tpz
+          mv templates/* ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable/
+
+      - name: Export all games
+        run: |
+          mkdir -p build/web
+          cat > build/web/index.html <<'EOF'
+          <!DOCTYPE html><html><head><meta charset="utf-8">
+          <meta name="viewport" content="width=device-width, initial-scale=1">
+          <title>Sketches</title>
+          <style>body{font-family:sans-serif;font-size:1.3em;padding:1em}li{margin:.7em 0}</style>
+          </head><body><h1>Sketches</h1><ul>
+          EOF
+          for proj in games/*/project.godot; do
+            dir=$(dirname "$proj"); name=$(basename "$dir")
+            mkdir -p "build/web/$name"
+            godot --headless --path "$dir" --import
+            if godot --headless --path "$dir" --export-release "Web" "$PWD/build/web/$name/index.html" \
+               && [ -f "build/web/$name/index.html" ]; then
+              echo "<li><a href=\"$name/\">$name</a></li>" >> build/web/index.html
+            else
+              echo "<li>$name ❌ build failed</li>" >> build/web/index.html
+            fi
+          done
+          echo "</ul></body></html>" >> build/web/index.html
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: build/web
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
