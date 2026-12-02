@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f0d17">
+<title>Sketches</title>
+<style>
+  :root {
+    --bg: #0f0d17;
+    --panel: #1a1726;
+    --panel-2: #241f35;
+    --text: #f2eff8;
+    --muted: #a49cb8;
+    --accent: #ff4f7b;
+    --accent-2: #33d6ff;
+    --warn: #ffb020;
+    --bad: #ff5a5a;
+    --radius: 16px;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); }
+  body {
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    -webkit-tap-highlight-color: transparent;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  header {
+    position: sticky; top: 0; z-index: 10;
+    padding: calc(14px + env(safe-area-inset-top)) 16px 12px;
+    background: linear-gradient(var(--bg) 75%, rgba(15, 13, 23, 0));
+  }
+  h1 {
+    margin: 0 0 12px; font-size: 28px; letter-spacing: .5px;
+    display: flex; align-items: baseline; gap: 10px;
+  }
+  h1 .logo {
+    background: linear-gradient(90deg, var(--accent), var(--accent-2));
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+  }
+  h1 .count { font-size: 15px; font-weight: 500; color: var(--muted); }
+
+  .controls { display: flex; gap: 8px; }
+  .search {
+    flex: 1; min-width: 0; position: relative;
+  }
+  .search input {
+    width: 100%; height: 46px; padding: 0 40px 0 42px;
+    border: 1px solid #2f2944; border-radius: 12px;
+    background: var(--panel); color: var(--text);
+    font-size: 16px; /* 16px stops iOS from zooming in on focus */
+    outline: none;
+  }
+  .search input:focus { border-color: var(--accent-2); }
+  .search input::placeholder { color: var(--muted); }
+  .search input::-webkit-search-cancel-button { display: none; }
+  .search .icon {
+    position: absolute; left: 14px; top: 50%; transform: translateY(-50%);
+    width: 18px; height: 18px; pointer-events: none; color: var(--muted);
+  }
+  .search .clear {
+    position: absolute; right: 4px; top: 50%; transform: translateY(-50%);
+    width: 38px; height: 38px; border: 0; border-radius: 10px;
+    background: transparent; color: var(--muted); font-size: 22px; line-height: 1;
+    cursor: pointer; display: none;
+  }
+  .search.has-text .clear { display: block; }
+
+  .sort {
+    position: relative; flex: 0 0 auto;
+  }
+  .sort select {
+    height: 46px; padding: 0 34px 0 14px; appearance: none; -webkit-appearance: none;
+    border: 1px solid #2f2944; border-radius: 12px;
+    background: var(--panel); color: var(--text); font-size: 15px; cursor: pointer;
+  }
+  .sort::after {
+    content: ""; position: absolute; right: 14px; top: 50%; margin-top: -3px;
+    border: 5px solid transparent; border-top-color: var(--muted); pointer-events: none;
+  }
+
+  main {
+    display: grid; gap: 14px; padding: 4px 16px 24px;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  }
+  @media (min-width: 700px) {
+    main { grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 18px; padding: 8px 24px 32px; }
+    header { padding-left: 24px; padding-right: 24px; }
+  }
+
+  .card {
+    display: flex; flex-direction: column;
+    background: var(--panel); border-radius: var(--radius); overflow: hidden;
+    color: inherit; text-decoration: none;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, .35);
+    transition: transform .12s ease, box-shadow .12s ease;
+  }
+  .card:active { transform: scale(.97); }
+  @media (hover: hover) {
+    .card:hover { transform: translateY(-3px); box-shadow: 0 8px 22px rgba(0, 0, 0, .5); }
+  }
+  .card.disabled { opacity: .55; pointer-events: none; }
+
+  .thumb {
+    position: relative; aspect-ratio: 1 / 1; overflow: hidden;
+    background: var(--panel-2);
+  }
+  .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .thumb .initials {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    font-size: 52px; font-weight: 800; letter-spacing: 1px; color: rgba(255, 255, 255, .92);
+    text-shadow: 0 3px 12px rgba(0, 0, 0, .35);
+  }
+  .badge {
+    position: absolute; left: 8px; top: 8px; padding: 3px 8px; border-radius: 8px;
+    font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .4px;
+    background: rgba(0, 0, 0, .65); color: #fff;
+  }
+  .badge.stale { color: var(--warn); }
+  .badge.failed { color: var(--bad); }
+
+  .info { padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 4px; flex: 1; }
+  .title { font-size: 17px; font-weight: 700; line-height: 1.2; }
+  .desc {
+    font-size: 13px; color: var(--muted); line-height: 1.35;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  }
+  .meta { margin-top: auto; padding-top: 6px; display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+  .tag {
+    font-size: 11px; padding: 2px 7px; border-radius: 6px;
+    background: var(--panel-2); color: #d7d0e8;
+  }
+  .updated { font-size: 11px; color: var(--muted); width: 100%; }
+
+  .empty {
+    grid-column: 1 / -1; text-align: center; color: var(--muted);
+    padding: 48px 16px; font-size: 16px;
+  }
+  mark { background: rgba(51, 214, 255, .25); color: inherit; border-radius: 3px; }
+</style>
+</head>
+<body>
+<header>
+  <h1><span class="logo">Sketches</span><span class="count" id="count"></span></h1>
+  <div class="controls">
+    <label class="search" id="search-box">
+      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+        <circle cx="10.5" cy="10.5" r="6.5"/><line x1="15.5" y1="15.5" x2="21" y2="21"/>
+      </svg>
+      <input id="search" type="search" placeholder="Search" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Search games">
+      <button class="clear" id="clear" type="button" aria-label="Clear search">&times;</button>
+    </label>
+    <div class="sort">
+      <select id="sort" aria-label="Sort games">
+        <option value="name">Name</option>
+        <option value="updated">Recently updated</option>
+      </select>
+    </div>
+  </div>
+</header>
+
+<main id="grid"><div class="empty">Loading games...</div></main>
+
+<script>
+(() => {
+  const grid = document.getElementById("grid");
+  const search = document.getElementById("search");
+  const searchBox = document.getElementById("search-box");
+  const clearBtn = document.getElementById("clear");
+  const sortSel = document.getElementById("sort");
+  const countEl = document.getElementById("count");
+
+  let games = [];
+
+  // Remember the chosen sort between visits.
+  const store = {
+    get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } },
+    set(k, v) { try { localStorage.setItem(k, v); } catch {} },
+  };
+  sortSel.value = store.get("launcher.sort", "name") === "updated" ? "updated" : "name";
+
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
+  // Lowercase and strip accents so "cafe" finds "Café".
+  const fold = (s) => String(s).normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+
+  // Wraps every match of the search terms in <mark>.
+  function highlight(text, terms) {
+    const safe = esc(text);
+    if (!terms.length) return safe;
+    const folded = fold(text);
+    const ranges = [];
+    for (const t of terms) {
+      let i = folded.indexOf(t);
+      while (i !== -1) { ranges.push([i, i + t.length]); i = folded.indexOf(t, i + t.length); }
+    }
+    if (!ranges.length) return safe;
+    ranges.sort((a, b) => a[0] - b[0]);
+    // fold() keeps one char per char for typical text; bail out if it didn't.
+    if (folded.length !== text.length) return safe;
+    let out = "", pos = 0;
+    for (const [a, b] of ranges) {
+      if (a < pos) continue;
+      out += esc(text.slice(pos, a)) + "<mark>" + esc(text.slice(a, b)) + "</mark>";
+      pos = b;
+    }
+    return out + esc(text.slice(pos));
+  }
+
+  // A stable colour pair per game, for games without a cover image.
+  function tileStyle(id) {
+    let h = 0;
+    for (const c of id) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+    const hue = h % 360, hue2 = (hue + 40 + (h >> 9) % 60) % 360;
+    return `background: linear-gradient(135deg, hsl(${hue} 70% 45%), hsl(${hue2} 75% 30%))`;
+  }
+
+  function initials(title) {
+    const words = title.split(/[\s_-]+/).filter(Boolean);
+    const s = words.length > 1 ? words[0][0] + words[1][0] : title.slice(0, 2);
+    return s.toUpperCase();
+  }
+
+  function timeAgo(unix) {
+    if (!unix) return "";
+    const s = Math.max(0, Date.now() / 1000 - unix);
+    const steps = [[60, "second"], [60, "minute"], [24, "hour"], [7, "day"], [4.35, "week"], [12, "month"], [Infinity, "year"]];
+    let v = s;
+    for (const [n, unit] of steps) {
+      if (v < n) { const k = Math.floor(v); return k <= 0 && unit === "second" ? "just now" : `${k} ${unit}${k === 1 ? "" : "s"} ago`; }
+      v /= n;
+    }
+  }
+
+  function render() {
+    const q = search.value;
+    searchBox.classList.toggle("has-text", q.length > 0);
+    const terms = fold(q).split(/\s+/).filter(Boolean);
+
+    const list = games.filter((g) => {
+      if (!terms.length) return true;
+      const hay = fold([g.title, g.id, g.description, ...g.tags].join(" "));
+      return terms.every((t) => hay.includes(t));
+    });
+
+    const byName = (a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: "base", numeric: true });
+    list.sort(sortSel.value === "updated" ? (a, b) => (b.updated - a.updated) || byName(a, b) : byName);
+
+    countEl.textContent = terms.length ? `${list.length} of ${games.length}` : `${games.length} game${games.length === 1 ? "" : "s"}`;
+
+    if (!list.length) {
+      grid.innerHTML = `<div class="empty">No games match &ldquo;${esc(q.trim())}&rdquo;</div>`;
+      return;
+    }
+
+    grid.innerHTML = list.map((g) => {
+      const playable = g.status !== "failed";
+      const badge = g.status === "stale" ? `<span class="badge stale" title="The latest change failed to build">Older version</span>`
+                  : g.status === "failed" ? `<span class="badge failed">Build failed</span>` : "";
+      const thumb = g.cover
+        ? `<img src="${esc(g.cover)}" alt="" loading="lazy" decoding="async">`
+        : `<div class="initials" style="${tileStyle(g.id)}">${esc(initials(g.title))}</div>`;
+      const tags = g.tags.map((t) => `<span class="tag">${highlight(t, terms)}</span>`).join("");
+      const upd = timeAgo(g.updated);
+      const tag = playable ? "a" : "div";
+      const href = playable ? ` href="${esc(encodeURIComponent(g.id))}/"` : "";
+      return `<${tag} class="card${playable ? "" : " disabled"}"${href}>
+        <div class="thumb">${thumb}${badge}</div>
+        <div class="info">
+          <div class="title">${highlight(g.title, terms)}</div>
+          ${g.description ? `<div class="desc">${highlight(g.description, terms)}</div>` : ""}
+          <div class="meta">${tags}${upd ? `<span class="updated">Updated ${upd}</span>` : ""}</div>
+        </div>
+      </${tag}>`;
+    }).join("");
+  }
+
+  search.addEventListener("input", render);
+  clearBtn.addEventListener("click", (e) => { e.preventDefault(); search.value = ""; render(); search.focus(); });
+  sortSel.addEventListener("change", () => { store.set("launcher.sort", sortSel.value); render(); });
+  // Enter closes the phone keyboard instead of doing nothing.
+  search.addEventListener("keydown", (e) => { if (e.key === "Enter") search.blur(); });
+
+  fetch("games.json", { cache: "no-cache" })
+    .then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); })
+    .then((data) => {
+      games = (data.games || []).map((g) => ({
+        id: String(g.id), title: String(g.title || g.id), description: String(g.description || ""),
+        tags: Array.isArray(g.tags) ? g.tags.map(String) : [], cover: g.cover || null,
+        updated: Number(g.updated) || 0, status: g.status || "ok",
+      }));
+      render();
+    })
+    .catch(() => { grid.innerHTML = `<div class="empty">Couldn't load the game list. Pull down to refresh.</div>`; });
+})();
+</script>
+</body>
+</html>

@@ -9,6 +9,8 @@ into main and published to GitHub Pages (one page per game, plus an index).
 - `.github/workflows/` – build + auto-merge. Don't edit unless asked.
 - `server/` – room server for multiplayer games (see below).
 - `lib/multiplayer/room_client.gd` – Godot client for that server.
+- `launcher/` – the site's home page (game grid with search and sorting).
+  Built by `launcher/build.py`, which the web workflow runs.
 
 ## Rules
 - Godot 4.7, GDScript, Godot 4 syntax only (CharacterBody2D, @export,
@@ -16,6 +18,11 @@ into main and published to GitHub Pages (one page per game, plus an index).
 - Only change files in the game folder you were asked about.
 - New game: copy `template/` to `games/<name>/` (lowercase-with-dashes),
   then set `config/name` in its project.godot.
+- Every game gets a launcher entry: `launcher/games/<name>.json`
+  (`{"title", "description", "tags": [...]}`) and a square cover image
+  `launcher/games/<name>.svg` (or .png/.jpg/.webp). Both are optional: without
+  them the game gets its initials on a coloured tile and the name from project.godot. These files live
+  outside the game folder so they don't end up in the game's build.
 - Keep the Compatibility renderer and the "Web" export preset unchanged –
   the web build depends on them.
 - Players are on a phone: design for touch (tap, drag, on-screen buttons).

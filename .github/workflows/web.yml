@@ -23,6 +23,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # full history: the launcher sorts games by last change
 
       # --- Godot: downloaded once per version, then served from the cache ---
       - name: Restore Godot from cache
@@ -105,13 +107,8 @@ jobs:
             echo "::endgroup::"
           done
 
-          cat > site/index.html <<EOF
-          <!DOCTYPE html><html><head><meta charset="utf-8">
-          <meta name="viewport" content="width=device-width, initial-scale=1">
-          <title>Sketches</title>
-          <style>body{font-family:sans-serif;font-size:1.3em;padding:1em}li{margin:.7em 0}</style>
-          </head><body><h1>Sketches</h1><ul>$items</ul></body></html>
-          EOF
+          # Home page (game launcher): launcher/build.py writes index.html + games.json.
+          python3 launcher/build.py site
 
           {
             echo "### Games"
