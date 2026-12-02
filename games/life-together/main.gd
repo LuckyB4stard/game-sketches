@@ -1,0 +1,1350 @@
+extends Control
+
+## Life Together - a co-op life game for two phones.
+## Rules run on the server (server/src/games/life-together.ts); this file only
+## draws the latest view and sends taps as actions. All UI is built in code.
+
+var client: RoomClient
+var view: Dictionary = {}
+var players: Array = []
+
+var _menu: Control
+var _menu_note: Label
+var _rejoin_btn: Button
+var _screen: MarginContainer   # lobby / jobs / board / final, rebuilt from the view
+var _overlay: Control          # sheet, report or story, rebuilt from the view
+var _toast: PanelContainer
+var _toast_label: Label
+var _toast_left := 0.0
+var _warning: Label
+
+var _sel := ""                 # selected card id in the open sheet
+var _sel_key := ""             # which offer the selection belongs to
+var _report_seen := 0
+var _story_open := false
+var _help_open := false
+var _shared_hidden := ""       # key of a shared offer the player tucked away
+var _confirm_end := false
+var _status_text := ""
+
+var _last_stats := {}         # stat -> value at the previous render, for "+3" pops
+var _overlay_kind := ""       # which sheet is open (for the open animation)
+var _overlay_anim_key := ""
+var _shot_path := ""
+var _offline := false
+
+
+func _ready() -> void:
+	LT.bold = FontVariation.new()
+	LT.bold.base_font = ThemeDB.fallback_font
+	LT.bold.variation_embolden = 0.7
+
+	client = RoomClient.new()
+	client.game_id = "life-together"
+	add_child(client)
+	client.joined.connect(func(_r: String) -> void: _render())
+	client.state_changed.connect(_on_state)
+	client.error_received.connect(_on_error)
+	client.online_changed.connect(func(_o: bool) -> void: _render())
+
+	theme = _make_theme()
+	_build_shell()
+
+	# Debug: --view=file.json renders a saved view offline, --shot=file.png saves a screenshot.
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--shot="):
+			_shot_path = arg.trim_prefix("--shot=")
+		elif arg == "--story":
+			_story_open = true
+		elif arg == "--help":
+			_help_open = true
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--view="):
+			_load_debug_view(arg.trim_prefix("--view="))
+			return
+	var code := client.room_from_link()
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--join="):  # debug: join a room off the web
+			code = arg.trim_prefix("--join=")
+	if _shot_path != "" and code == "":
+		_show_menu("")
+		_take_shot()
+		return
+	if _shot_path != "":
+		_take_shot(4.0)
+
+	if code != "":
+		_status_text = "Joining room %s..." % code
+		_show_screen()
+		await client.ensure_name()
+		client.join_room(code)
+	else:
+		_show_menu("")
+
+
+func _process(delta: float) -> void:
+	_warning.visible = _screen.visible and not _offline and not client.online and client.trying_for > 4.0
+	if _toast_left > 0.0:
+		_toast_left -= delta
+		_toast.modulate.a = clampf(_toast_left * 2.0, 0.0, 1.0)
+		_toast.visible = _toast_left > 0.0
+
+
+# --- Debug helpers --------------------------------------------------------------
+
+func _load_debug_view(path: String) -> void:
+	_offline = true
+	var data = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if data == null:
+		push_error("Bad view file " + path)
+		get_tree().quit()
+		return
+	client.player_id = str(data.get("me", ""))
+	client.players = data.get("players", [])
+	client.room = "ABCD"
+	_report_seen = 999999 if not OS.get_cmdline_user_args().has("--report") else 0
+	_on_state(data.get("view", {}), data.get("players", []))
+	if _shot_path != "":
+		_take_shot()
+
+
+func _take_shot(wait := 0.0) -> void:
+	if wait > 0.0:
+		await get_tree().create_timer(wait).timeout
+	for i in 12:
+		await get_tree().process_frame
+	get_viewport().get_texture().get_image().save_png(_shot_path)
+	get_tree().quit()
+
+
+# --- Menu actions ---------------------------------------------------------------
+
+func _on_new_game() -> void:
+	await client.ensure_name()
+	client.create_room()
+	_status_text = "Creating room..."
+	_show_screen()
+
+
+func _on_join() -> void:
+	var code := ""
+	if OS.has_feature("web"):
+		code = await client.ask_text("Room code")
+	code = code.strip_edges().to_upper()
+	if code == "":
+		return
+	if code.length() != 4:
+		_show_toast("Room codes are 4 letters")
+		return
+	await client.ensure_name()
+	client.join_room(code)
+	_status_text = "Joining room %s..." % code
+	_show_screen()
+
+
+func _on_rejoin() -> void:
+	client.join_room(client.room)
+	_status_text = "Joining room %s..." % client.room
+	_show_screen()
+
+
+func _on_invite() -> void:
+	match client.share_invite():
+		"copied":
+			_show_toast("Invite link copied")
+		"":
+			_show_toast("Room code: %s" % client.room)
+
+
+func _send(action: Dictionary) -> void:
+	if _offline:
+		_show_toast("(offline preview) " + str(action))
+		return
+	client.send_action(action)
+
+
+# --- Server events --------------------------------------------------------------
+
+func _on_error(message: String, fatal: bool) -> void:
+	if fatal:
+		_show_menu(message)
+	else:
+		_show_toast(message)
+
+
+func _on_state(v: Dictionary, p: Array) -> void:
+	view = v
+	players = p
+	_status_text = ""
+	_confirm_end = false
+	_show_screen()
+
+
+# --- Small view helpers ---------------------------------------------------------
+
+func _me() -> Dictionary:
+	return view.get("players", {}).get(client.player_id, {})
+
+
+func _partner_id() -> String:
+	return str(view.get("partner", ""))
+
+
+func _partner() -> Dictionary:
+	return view.get("players", {}).get(_partner_id(), {})
+
+
+func _name(id: String) -> String:
+	if id == "":
+		return "Your partner"
+	return client.name_of(id)
+
+
+func _partner_name() -> String:
+	for p in players:
+		if str(p.get("id")) != client.player_id:
+			return str(p.get("name", "Partner"))
+	return "Your partner"
+
+
+# --- Rendering ------------------------------------------------------------------
+
+func _show_menu(note: String) -> void:
+	_menu.visible = true
+	_screen.visible = false
+	_overlay.visible = false
+	_menu_note.text = note
+	_menu_note.visible = note != ""
+	_rejoin_btn.visible = client.room != ""
+	_rejoin_btn.text = "Rejoin room %s" % client.room
+
+
+func _show_screen() -> void:
+	_menu.visible = false
+	_screen.visible = true
+	_render()
+
+
+func _render() -> void:
+	if not _screen.visible:
+		return
+	for c in _screen.get_children():
+		c.queue_free()
+	if view.is_empty():
+		_screen.add_child(_center_message(_status_text if _status_text != "" else "Connecting..."))
+		_render_overlay()
+		return
+	match str(view.get("phase", "lobby")):
+		"lobby":
+			_screen.add_child(_build_lobby())
+		"jobs":
+			_screen.add_child(_build_jobs())
+		"play":
+			_screen.add_child(_build_board())
+		"over":
+			_screen.add_child(_build_final())
+	_render_overlay()
+
+
+func _center_message(text: String) -> Control:
+	var v := LT.vbox(30)
+	v.alignment = BoxContainer.ALIGNMENT_CENTER
+	v.add_child(_hearts_art(180))
+	var l := LT.wrap(LT.label(text, 36, LT.MUTED))
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(l)
+	return v
+
+
+# --- Lobby ----------------------------------------------------------------------
+
+func _build_lobby() -> Control:
+	var v := LT.vbox(28)
+	v.add_child(LT.spacer(20))
+	v.add_child(_hearts_art(220))
+	var t := LT.label("Life Together", 64, LT.INK, true)
+	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(t)
+
+	var card := LT.panel()
+	v.add_child(card)
+	var cv := LT.vbox(18)
+	card.add_child(cv)
+	var code_row := LT.hbox(12)
+	code_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	cv.add_child(code_row)
+	code_row.add_child(LT.label("Room", 30, LT.MUTED))
+	code_row.add_child(LT.label(client.room, 48, LT.INK, true))
+	for p in players:
+		var row := LT.hbox(16)
+		var me := client.is_me(str(p.get("id")))
+		row.add_child(LifeCard.badge("person", LT.ME if me else LT.PARTNER, 56))
+		var n := LT.label(str(p.get("name", "?")) + ("  (you)" if me else ""), 34, LT.INK, true)
+		n.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(n)
+		if not p.get("online", false):
+			row.add_child(LT.label("offline", 26, LT.MUTED))
+		cv.add_child(row)
+	if players.size() < 2:
+		var row := LT.hbox(16)
+		row.modulate.a = 0.45
+		row.add_child(LifeCard.badge("person", LT.MUTED, 56))
+		row.add_child(LT.label("Waiting for your partner...", 32, LT.MUTED))
+		cv.add_child(row)
+
+	var info := LT.wrap(LT.label("A game for two, from 27 to retirement at 65. Make choices for yourself, agree on choices together, and build the most stable life you can.", 28, LT.MUTED))
+	info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(info)
+	var how := LT.ghost_button("How to play", LT.INK, 80, 28)
+	how.pressed.connect(func() -> void:
+		_help_open = true
+		_render_overlay())
+	v.add_child(how)
+	v.add_child(LT.spacer(0, true))
+	if players.size() < 2:
+		var inv := LT.button("Invite your partner")
+		inv.pressed.connect(_on_invite)
+		v.add_child(inv)
+	else:
+		var go := LT.button("Start our life")
+		go.pressed.connect(func() -> void: _send({"type": "start"}))
+		v.add_child(go)
+		var inv := LT.ghost_button("Share the link again")
+		inv.pressed.connect(_on_invite)
+		v.add_child(inv)
+	return v
+
+
+# --- First job ------------------------------------------------------------------
+
+func _build_jobs() -> Control:
+	var v := LT.vbox(22)
+	v.add_child(LT.spacer(10))
+	v.add_child(LT.label("Age 27", 30, LT.ACCENT, true))
+	v.add_child(LT.wrap(LT.label("Choose your first job", 52, LT.INK, true)))
+	var choices: Array = view.get("jobChoices", [])
+	if choices.is_empty():
+		v.add_child(LT.wrap(LT.label("You start as %s." % _job_name(_me()), 32, LT.MUTED)))
+		v.add_child(LT.spacer(0, true))
+		var w := _center_message("Waiting for %s to pick a job..." % _partner_name())
+		v.add_child(w)
+		v.add_child(LT.spacer(0, true))
+		return v
+	v.add_child(LT.wrap(LT.label("Your salary pays into your shared purse. You can change jobs later.", 28, LT.MUTED)))
+	var key := "jobs"
+	if _sel_key != key:
+		_sel_key = key
+		_sel = ""
+	for c in choices:
+		var lc := LifeCard.create(c, str(c.get("id")) == _sel)
+		var id := str(c.get("id"))
+		lc.tapped.connect(func() -> void:
+			_sel = id
+			_render())
+		v.add_child(lc)
+	v.add_child(LT.spacer(0, true))
+	var b := LT.button("Pick a job" if _sel == "" else "Start as %s" % _card_name(choices, _sel))
+	b.disabled = _sel == ""
+	b.pressed.connect(func() -> void: _send({"type": "pickJob", "card": _sel}))
+	v.add_child(b)
+	return v
+
+
+func _job_name(p: Dictionary) -> String:
+	var j = p.get("job")
+	return str(j.get("name")).to_lower() if j is Dictionary else "unemployed"
+
+
+func _card_name(cards: Array, id: String) -> String:
+	for c in cards:
+		if str(c.get("id")) == id:
+			return str(c.get("name"))
+	return "?"
+
+
+# --- Board ----------------------------------------------------------------------
+
+func _build_board() -> Control:
+	var root := LT.vbox(12)
+	root.add_child(_hero())
+	root.add_child(_partner_card())
+
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	root.add_child(scroll)
+	var body := LT.vbox(12)
+	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(body)
+
+	var ev = view.get("event")
+	if ev is Dictionary:
+		body.add_child(_event_card(ev))
+	var hidden = _hidden_shared_banner()
+	if hidden != null:
+		body.add_child(hidden)
+	body.add_child(_together_card())
+	body.add_child(_me_card())
+	body.add_child(LT.spacer(6))
+
+	root.add_child(_end_button())
+	return root
+
+
+## Illustrated header: the couple's life as a little picture, period, buttons and stats.
+func _hero() -> Control:
+	var card := PanelContainer.new()
+	card.add_theme_stylebox_override("panel", LT.box(LT.SURFACE, 30, 0, true))
+	card.clip_children = CanvasItem.CLIP_CHILDREN_AND_DRAW
+	var v := LT.vbox(0)
+	card.add_child(v)
+
+	var pic := Control.new()
+	pic.custom_minimum_size.y = 220 if get_viewport_rect().size.y > 1400 else 170
+	pic.clip_contents = true
+	pic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	v.add_child(pic)
+	var scene := LifeScene.new()
+	scene.set_anchors_preset(Control.PRESET_FULL_RECT)
+	scene.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	scene.setup(view)
+	pic.add_child(scene)
+	var top := MarginContainer.new()
+	top.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	for side in ["left", "right", "top"]:
+		top.add_theme_constant_override("margin_" + side, 18)
+	top.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pic.add_child(top)
+	var h := LT.hbox(10)
+	top.add_child(h)
+	var t := LT.vbox(0)
+	t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	h.add_child(t)
+	var dark := int(view.get("period", 1)) >= 7
+	var ink := Color.WHITE if dark else LT.INK
+	var title := LT.label("Period %s" % view.get("roman", "I"), 40, ink, true)
+	t.add_child(title)
+	var ages: Array = view.get("ages", [27, 30])
+	t.add_child(LT.label("Ages %d - %d" % [int(ages[0]), int(ages[1])], 26, Color(ink, 0.75), true))
+	t.add_child(LT.label("%d of %d" % [int(view.get("period", 1)), int(view.get("periods", 8))], 22, Color(ink, 0.6)))
+	for b in [["?", 64, func() -> void:
+				_help_open = true
+				_render_overlay()],
+			["Story", 120, func() -> void:
+				_story_open = true
+				_render_overlay()]]:
+		var btn := LT.button(b[0], Color(1, 1, 1, 0.75), LT.INK, 64, 26)
+		btn.custom_minimum_size.x = b[1]
+		btn.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+		btn.pressed.connect(b[2])
+		h.add_child(btn)
+
+	var stats := MarginContainer.new()
+	for side in ["left", "right"]:
+		stats.add_theme_constant_override("margin_" + side, 8)
+	stats.add_theme_constant_override("margin_top", 10)
+	stats.add_theme_constant_override("margin_bottom", 10)
+	v.add_child(stats)
+	var sh := LT.hbox(0)
+	stats.add_child(sh)
+	var money := int(view.get("money", 0))
+	var stab := int(view.get("stability", 0))
+	var cl := int(view.get("closeness", 0))
+	sh.add_child(_stat("coin", LT.MONEY, str(money), "Money", _delta("money", money)))
+	sh.add_child(_divider())
+	sh.add_child(_stat("shield", LT.STABLE, str(stab), "Stability", _delta("stability", stab)))
+	sh.add_child(_divider())
+	sh.add_child(_stat("heart", LT.CLOSE, "%d/10" % cl, "Closeness", _delta("closeness", cl)))
+	return card
+
+
+## Change since the last render (0 the first time).
+func _delta(key: String, value: int) -> int:
+	var d := 0
+	if _last_stats.has(key):
+		d = value - int(_last_stats[key])
+	_last_stats[key] = value
+	return d
+
+
+func _stat(icon: String, col: Color, value: String, caption: String, delta := 0) -> Control:
+	var v := LT.vbox(2)
+	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var row := LT.hbox(10)
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_child(LtIcon.make(icon, col, 40))
+	var n := LT.label(value, 40, LT.INK, true)
+	row.add_child(n)
+	v.add_child(row)
+	if delta != 0:
+		# Number flashes and a "+3" floats up and fades.
+		var c := LT.GOOD if delta > 0 else LT.BAD
+		n.add_theme_color_override("font_color", c)
+		var pop := LT.label(LT.signed(delta), 30, c, true)
+		pop.top_level = true
+		row.add_child(pop)
+		var tw := create_tween()
+		tw.tween_interval(0.05)
+		tw.tween_callback(func() -> void:
+			pop.global_position = n.global_position + Vector2(n.size.x + 6, -12))
+		tw.tween_property(pop, "position:y", -44.0, 1.6).as_relative() \
+				.set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
+		tw.parallel().tween_property(pop, "modulate:a", 0.0, 1.0).set_delay(0.7)
+		var tw2 := create_tween()
+		tw2.tween_interval(0.6)
+		tw2.tween_method(func(t: float) -> void:
+			n.add_theme_color_override("font_color", c.lerp(LT.INK, t)), 0.0, 1.0, 1.2)
+	var cap := LT.label(caption, 22, LT.MUTED)
+	cap.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(cap)
+	return v
+
+
+func _divider() -> Control:
+	var d := ColorRect.new()
+	d.color = LT.LINE
+	d.custom_minimum_size = Vector2(2, 70)
+	d.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	d.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return d
+
+
+func _event_card(ev: Dictionary) -> Control:
+	var tone := str(ev.get("tone", ""))
+	var col := LT.GOOD if tone == "good" else (LT.BAD if tone == "bad" else LT.MUTED)
+	var p := LT.panel(LT.SURFACE.lerp(col, 0.1), 22, 14, false)
+	p.get_theme_stylebox("panel").content_margin_left = 20
+	var r := RichTextLabel.new()
+	r.bbcode_enabled = true
+	r.fit_content = true
+	r.scroll_active = false
+	r.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	r.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	r.add_theme_font_size_override("normal_font_size", 26)
+	r.add_theme_font_size_override("bold_font_size", 26)
+	r.add_theme_font_override("bold_font", LT.bold)
+	r.add_theme_color_override("default_color", LT.INK)
+	r.text = "[b][color=#%s]%s[/color][/b]  %s" % [col.to_html(false), str(ev.get("name", "")).replace("[", "("), str(ev.get("text", "")).replace("[", "(")]
+	p.add_child(r)
+	return p
+
+
+func _section_head(title: String, sub: String, time_left: int, time_total: int, icon_col: Color, icon: String) -> Control:
+	var h := LT.hbox(14)
+	h.add_child(LifeCard.badge(icon, icon_col, 48))
+	var t := LT.vbox(0)
+	t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	h.add_child(t)
+	t.add_child(LT.label(title, 32, LT.INK, true))
+	if sub != "" and int(view.get("period", 1)) == 1:
+		t.add_child(LT.fit(LT.label(sub, 24, LT.MUTED)))
+	var tv := LT.vbox(2)
+	tv.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var pips := LT.pips("clock", LT.TIME, time_left, time_total, 30, 5)
+	pips.alignment = BoxContainer.ALIGNMENT_END
+	tv.add_child(pips)
+	var tl := LT.label("%d time left" % time_left, 22, LT.MUTED)
+	tl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	tv.add_child(tl)
+	h.add_child(tv)
+	return h
+
+
+func _deck_tiles(decks: Array, drawn: Array, time_left: int, blocked: String) -> Control:
+	var h := LT.hbox(12)
+	for d in decks:
+		var deck := str(d)
+		var used := drawn.has(deck)
+		h.add_child(_deck_tile(deck, used, time_left <= 0 or blocked != "", blocked))
+	return h
+
+
+func _deck_tile(deck: String, used: bool, disabled: bool, blocked: String) -> Control:
+	var col := LT.deck_color(deck)
+	var b := Button.new()
+	b.focus_mode = Control.FOCUS_NONE
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b.custom_minimum_size = Vector2(0, 118)
+	var faded := used or disabled
+	var bg := col if not faded else Color(col, 0.12)
+	for st in ["normal", "hover", "pressed", "focus"]:
+		var sb := LT.box(bg.darkened(0.1) if st == "pressed" else bg, 24, 8)
+		b.add_theme_stylebox_override(st, sb)
+	b.add_theme_stylebox_override("disabled", LT.box(Color(col, 0.12), 24, 8))
+	var v := LT.vbox(6)
+	v.alignment = BoxContainer.ALIGNMENT_CENTER
+	v.set_anchors_preset(Control.PRESET_FULL_RECT)
+	b.add_child(v)
+	var icon := LtIcon.make("check" if used else LT.DECKS[deck][1], Color(col, 0.75 if used else 0.4) if faded else Color.WHITE, 48)
+	icon.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	v.add_child(icon)
+	var deck_label: String = LT.DECKS[deck][0]
+	if deck == "together":
+		deck_label = "Hobby"
+	var l := LT.label(deck_label, 24, Color(col.darkened(0.2), 1.0 if used else 0.5) if faded else Color.WHITE, true)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(l)
+	if used:
+		b.disabled = true
+	elif disabled:
+		b.pressed.connect(func() -> void:
+			_show_toast(blocked if blocked != "" else "No time left for this this period"))
+	else:
+		b.pressed.connect(func() -> void: _send({"type": "draw", "deck": deck}))
+	return b
+
+
+func _together_card() -> Control:
+	var p := LT.panel(LT.SURFACE, 28, 20)
+	var v := LT.vbox(14)
+	p.add_child(v)
+	var st := int(view.get("sharedTime", 0))
+	var me := _me()
+	v.add_child(_section_head("Together", "Choose as a couple", st, int(view.get("timePerPool", 4)), LT.ACCENT, "heart"))
+	var blocked := ""
+	if me.get("ready", false):
+		blocked = "You've ended this period"
+	elif view.get("sharedOffer") is Dictionary:
+		blocked = "Finish the open shared cards first"
+	v.add_child(_deck_tiles(["home", "family", "trip", "together"], view.get("sharedDrawn", []), st, blocked))
+	var f := LT.flow(8)
+	var home = view.get("home")
+	f.add_child(LT.chip("home", LT.deck_color("home"), str(home.get("name")) if home is Dictionary else "Renting", Color(LT.deck_color("home"), 0.12), LT.INK, 24))
+	if view.get("married", false):
+		f.add_child(LT.chip("heart", LT.CLOSE, "Married", Color(LT.CLOSE, 0.12), LT.INK, 24))
+	var kids := int(view.get("kids", 0))
+	if kids > 0:
+		f.add_child(LT.chip("child", LT.deck_color("family"), "%d kid%s at home" % [kids, "s" if kids > 1 else ""], Color(LT.deck_color("family"), 0.12), LT.INK, 24))
+	var grown := int(view.get("grownKids", 0))
+	if grown > 0:
+		f.add_child(LT.chip("child", LT.MUTED, "%d grown up" % grown, Color(0, 0, 0, 0.05), LT.INK, 24))
+	var pet = view.get("pet")
+	if pet is Dictionary:
+		f.add_child(LT.chip("pet", Color("a0703c"), str(pet.get("name")).trim_prefix("Adopt a ").capitalize(), Color(Color("a0703c"), 0.12), LT.INK, 24))
+	var tog = view.get("together")
+	if tog is Dictionary:
+		f.add_child(LT.chip("together", LT.deck_color("together"), str(tog.get("name")), Color(LT.deck_color("together"), 0.12), LT.INK, 24))
+	for t in view.get("trips", []):
+		f.add_child(LT.chip("trip", LT.deck_color("trip"), str(t), Color(LT.deck_color("trip"), 0.12), LT.INK, 24))
+	v.add_child(f)
+	return p
+
+
+func _me_card() -> Control:
+	var me := _me()
+	var p := LT.panel(LT.SURFACE, 28, 20)
+	var v := LT.vbox(14)
+	p.add_child(v)
+	var time := int(me.get("time", 0))
+	v.add_child(_section_head("You", "Tap a deck to see 3 cards", time, int(view.get("timePerPool", 4)), LT.ME, "person"))
+	v.add_child(_energy_row(int(me.get("energy", 0)), 22))
+	var blocked := ""
+	if me.get("ready", false):
+		blocked = "You've ended this period"
+	v.add_child(_deck_tiles(["career", "learning", "hobby", "travel"], me.get("drawn", []), time, blocked))
+	v.add_child(_life_chips(me))
+	return p
+
+
+func _energy_row(e: int, height: float) -> Control:
+	var h := LT.hbox(12)
+	h.add_child(LtIcon.make("energy", LT.ENERGY, 34))
+	var b := LT.bar(e, 10, LT.ENERGY, height)
+	b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	h.add_child(b)
+	h.add_child(LT.label("%d" % e, 28, LT.INK, true))
+	return h
+
+
+func _life_chips(p: Dictionary) -> Control:
+	var f := LT.flow(8)
+	var job = p.get("job")
+	if job is Dictionary:
+		f.add_child(LT.chip("career", LT.deck_color("career"), "%s  %d/yr" % [job.get("name"), int(job.get("salary", 0))], Color(LT.deck_color("career"), 0.12), LT.INK, 24))
+	else:
+		f.add_child(LT.chip("career", LT.BAD, "No job", Color(LT.BAD, 0.12), LT.INK, 24))
+	f.add_child(LT.chip("star", Color("f59f00"), "Level %d" % int(p.get("level", 0)), Color(Color("f59f00"), 0.14), LT.INK, 24))
+	var hob = p.get("hobby")
+	if hob is Dictionary:
+		f.add_child(LT.chip("hobby", LT.deck_color("hobby"), str(hob.get("name")), Color(LT.deck_color("hobby"), 0.12), LT.INK, 24))
+	return f
+
+
+func _partner_card() -> Control:
+	var pp := _partner()
+	var p := LT.panel(LT.SURFACE, 40, 0, false)
+	var psb := LT.box(LT.SURFACE, 40, 12)
+	psb.content_margin_left = 14
+	psb.content_margin_right = 22
+	p.add_theme_stylebox_override("panel", psb)
+	var h := LT.hbox(14)
+	p.add_child(h)
+	var online := true
+	for pl in players:
+		if str(pl.get("id")) == _partner_id():
+			online = pl.get("online", false)
+	var status := "Thinking..."
+	var col := LT.MUTED
+	if not online:
+		status = "Offline"
+	elif pp.get("ready", false):
+		status = "Done - waiting for you"
+		col = LT.GOOD
+	elif pp.get("offer") is Dictionary:
+		var d := str(pp.get("offer").get("deck"))
+		status = "Looking at %s cards" % LT.deck_name(d).to_lower()
+		col = LT.deck_color(d)
+	h.add_child(LifeCard.badge("check" if pp.get("ready", false) else "person", LT.PARTNER if online else LT.MUTED, 48))
+	var t := LT.vbox(0)
+	t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	h.add_child(t)
+	t.add_child(LT.fit(LT.label(_partner_name(), 28, LT.INK, true)))
+	t.add_child(LT.fit(LT.label(status, 22, col, true)))
+	var stats := LT.vbox(4)
+	stats.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var e := LT.hbox(6)
+	e.alignment = BoxContainer.ALIGNMENT_END
+	e.add_child(LtIcon.make("energy", LT.ENERGY, 24))
+	e.add_child(LT.label("%d" % int(pp.get("energy", 0)), 24, LT.INK, true))
+	var job = pp.get("job")
+	e.add_child(LtIcon.make("career", LT.deck_color("career") if job is Dictionary else LT.BAD, 24))
+	var jl := LT.label(str(job.get("name")) if job is Dictionary else "No job", 22, LT.INK)
+	jl.custom_minimum_size.x = 0
+	e.add_child(jl)
+	stats.add_child(e)
+	var pips := LT.pips("clock", LT.TIME, int(pp.get("time", 0)), int(view.get("timePerPool", 4)), 22, 4)
+	pips.alignment = BoxContainer.ALIGNMENT_END
+	stats.add_child(pips)
+	h.add_child(stats)
+	return p
+
+
+func _end_button() -> Control:
+	var me := _me()
+	if me.get("ready", false):
+		var h := LT.hbox(12)
+		var w := LT.panel(Color(LT.GOOD, 0.14), 38, 18, false)
+		w.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		w.custom_minimum_size.y = 100
+		var wh := LT.hbox(12)
+		wh.alignment = BoxContainer.ALIGNMENT_CENTER
+		w.add_child(wh)
+		wh.add_child(LtIcon.make("check", LT.GOOD, 36))
+		wh.add_child(LT.label("Waiting for %s" % _partner_name(), 30, LT.GOOD, true))
+		h.add_child(w)
+		var undo := LT.ghost_button("Not yet", LT.INK, 100, 30)
+		undo.custom_minimum_size.x = 180
+		undo.pressed.connect(func() -> void: _send({"type": "ready", "on": false}))
+		h.add_child(undo)
+		return h
+	var st := int(view.get("sharedTime", 0))
+	var text := "End period %s" % view.get("roman", "")
+	if _confirm_end:
+		text = "Sure? Unused shared time: -1 stability"
+	var b := LT.button(text, LT.INK if not _confirm_end else LT.BAD)
+	if _confirm_end:
+		b.add_theme_font_size_override("font_size", 28)
+	b.pressed.connect(func() -> void:
+		if st >= 2 and not _confirm_end:
+			_confirm_end = true
+			_render()
+			return
+		_send({"type": "ready", "on": true}))
+	return b
+
+
+func _hidden_shared_banner() -> Variant:
+	var o = view.get("sharedOffer")
+	if not (o is Dictionary) or _shared_key(o) != _shared_hidden:
+		return null
+	var col := LT.deck_color(str(o.get("deck")))
+	var b := LT.button("Open: %s cards (shared)" % LT.deck_name(str(o.get("deck"))), col, Color.WHITE, 84, 28)
+	b.pressed.connect(func() -> void:
+		_shared_hidden = ""
+		_render_overlay())
+	return b
+
+
+# --- Overlays: report, card sheets, story ----------------------------------------
+
+func _render_overlay() -> void:
+	for c in _overlay.get_children():
+		c.queue_free()
+	_overlay.visible = false
+	_overlay_kind = ""
+	if not _screen.visible or view.is_empty():
+		return
+	var phase := str(view.get("phase", ""))
+	var report = view.get("report")
+	if report is Dictionary and int(report.get("seq", 0)) > _report_seen and phase in ["play", "over"]:
+		_overlay_kind = "report%d" % int(report.get("seq", 0))
+		_open_overlay(_report_sheet(report), true)
+		return
+	if _help_open:
+		_overlay_kind = "help"
+		_open_overlay(_help_sheet(), false)
+		return
+	if _story_open:
+		_overlay_kind = "story"
+		_open_overlay(_story_sheet(), false)
+		return
+	if phase != "play":
+		_overlay_anim_key = ""
+		return
+	var me := _me()
+	var o = view.get("sharedOffer")
+	if o is Dictionary and o.get("proposed") != null and str(o.get("proposedBy")) != client.player_id:
+		_overlay_kind = "proposal" + str(o.get("proposed"))
+		_open_overlay(_proposal_sheet(o), true)
+		return
+	if me.get("offer") is Dictionary:
+		_overlay_kind = "offer" + str(me.get("offer").get("deck"))
+		_open_overlay(_offer_sheet(me.get("offer"), false), true)
+		return
+	if o is Dictionary and _shared_key(o) != _shared_hidden:
+		_overlay_kind = "shared" + str(o.get("deck"))
+		_open_overlay(_offer_sheet(o, true), true)
+		return
+	_overlay_anim_key = ""
+
+
+func _shared_key(o: Dictionary) -> String:
+	return "%s|%s|%s" % [o.get("deck"), o.get("by"), o.get("proposed")]
+
+
+func _open_overlay(sheet: Control, from_bottom: bool) -> void:
+	_overlay.visible = true
+	var dim := ColorRect.new()
+	dim.color = Color(0.12, 0.08, 0.1, 0.5)
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dim.mouse_filter = Control.MOUSE_FILTER_STOP
+	_overlay.add_child(dim)
+	var holder := MarginContainer.new()
+	holder.set_anchors_preset(Control.PRESET_FULL_RECT)
+	holder.add_theme_constant_override("margin_left", 16)
+	holder.add_theme_constant_override("margin_right", 16)
+	holder.add_theme_constant_override("margin_top", 60)
+	holder.add_theme_constant_override("margin_bottom", 16)
+	holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_overlay.add_child(holder)
+	var col := LT.vbox(0)
+	holder.add_child(col)
+	if from_bottom:
+		col.add_child(LT.spacer(0, true))
+	sheet.size_flags_vertical = Control.SIZE_SHRINK_END if from_bottom else Control.SIZE_EXPAND_FILL
+	col.add_child(sheet)
+	if not _offline and _overlay_anim_key != _overlay_kind:
+		# Slide in only when a different sheet opens, not on every redraw.
+		holder.position.y = 160.0 if from_bottom else 60.0
+		dim.modulate.a = 0.0
+		sheet.modulate.a = 0.0
+		var tw := create_tween().set_parallel().set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
+		tw.tween_property(holder, "position:y", 0.0, 0.28)
+		tw.tween_property(sheet, "modulate:a", 1.0, 0.2)
+		tw.tween_property(dim, "modulate:a", 1.0, 0.2)
+	_overlay_anim_key = _overlay_kind
+
+
+func _sheet_panel() -> PanelContainer:
+	var p := LT.panel(LT.BG, 36, 26, true)
+	return p
+
+
+func _sheet_title(icon: String, col: Color, title: String, sub: String) -> Control:
+	var h := LT.hbox(16)
+	h.add_child(LifeCard.badge(icon, col, 64))
+	var t := LT.vbox(0)
+	t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	h.add_child(t)
+	t.add_child(LT.wrap(LT.label(title, 38, LT.INK, true)))
+	if sub != "":
+		t.add_child(LT.wrap(LT.label(sub, 26, LT.MUTED)))
+	return h
+
+
+func _offer_sheet(offer: Dictionary, shared: bool) -> Control:
+	var deck := str(offer.get("deck"))
+	var cards: Array = offer.get("cards", [])
+	var key := "%s|%s|%s" % [deck, shared, cards.map(func(c): return str(c.get("id")))]
+	if key != _sel_key:
+		_sel_key = key
+		_sel = ""
+	var p := _sheet_panel()
+	var v := LT.vbox(16)
+	p.add_child(v)
+	var sub := "Pick one, or skip."
+	if shared:
+		var by := str(offer.get("by"))
+		var proposed = offer.get("proposed")
+		if proposed != null:
+			sub = "Waiting for %s to agree..." % _partner_name()
+		elif by == client.player_id:
+			sub = "Pick one to propose to %s." % _partner_name()
+		else:
+			sub = "%s opened these. Either of you can propose one." % _name(by)
+	var title := LT.deck_name(deck) + (" - together" if shared and deck != "together" else "")
+	var head := _sheet_title(LT.DECKS[deck][1], LT.deck_color(deck), title, sub)
+	v.add_child(head)
+	if shared:
+		var hide := LT.ghost_button("Later", LT.INK, 64, 24)
+		hide.custom_minimum_size.x = 120
+		hide.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		hide.pressed.connect(func() -> void:
+			_shared_hidden = _shared_key(offer)
+			_render())
+		head.add_child(hide)
+
+	var proposed_id := str(offer.get("proposed")) if offer.get("proposed") != null else ""
+	for c in cards:
+		var id := str(c.get("id"))
+		var is_sel := id == (proposed_id if proposed_id != "" else _sel)
+		var lc := LifeCard.create(c, is_sel)
+		if proposed_id == "":
+			lc.tapped.connect(func() -> void:
+				if not c.get("ok", true):
+					_show_toast(str(c.get("why", "Can't take this now")))
+					return
+				_sel = "" if _sel == id else id
+				_render_overlay())
+		elif id != proposed_id:
+			lc.modulate.a = 0.4
+		v.add_child(lc)
+
+	var row := LT.hbox(12)
+	v.add_child(row)
+	if proposed_id != "":
+		var back := LT.ghost_button("Take it back")
+		back.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		back.pressed.connect(func() -> void: _send({"type": "answer", "yes": false}))
+		row.add_child(back)
+		return p
+	var skip := LT.ghost_button("Skip" if not shared else "Skip  (-1 stability)", LT.INK, 100, 28 if shared else 32)
+	skip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	skip.pressed.connect(func() -> void: _send({"type": "skipShared" if shared else "skip"}))
+	row.add_child(skip)
+	var go_text := ("Propose" if shared else "Take it") if _sel != "" else "Pick a card"
+	var go := LT.button(go_text, LT.deck_color(deck))
+	go.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	go.disabled = _sel == ""
+	go.pressed.connect(func() -> void:
+		_send({"type": "propose" if shared else "take", "card": _sel}))
+	row.add_child(go)
+	return p
+
+
+func _proposal_sheet(o: Dictionary) -> Control:
+	var deck := str(o.get("deck"))
+	var p := _sheet_panel()
+	var v := LT.vbox(18)
+	p.add_child(v)
+	var who := _name(str(o.get("proposedBy")))
+	v.add_child(_sheet_title("heart", LT.ACCENT, "%s proposes" % who, "A decision for both of you."))
+	for c in o.get("cards", []):
+		if str(c.get("id")) == str(o.get("proposed")):
+			v.add_child(LifeCard.create(c, true))
+	var hint := LT.wrap(LT.label("Saying no costs 1 stability. Agreeing spends shared time and money.", 24, LT.MUTED))
+	v.add_child(hint)
+	var row := LT.hbox(12)
+	v.add_child(row)
+	var no := LT.ghost_button("No  (-1)", LT.BAD)
+	no.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	no.pressed.connect(func() -> void: _send({"type": "answer", "yes": false}))
+	row.add_child(no)
+	var yes := LT.button("Agree", LT.deck_color(deck))
+	yes.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	yes.size_flags_stretch_ratio = 1.6
+	yes.pressed.connect(func() -> void: _send({"type": "answer", "yes": true}))
+	row.add_child(yes)
+	return p
+
+
+func _report_sheet(report: Dictionary) -> Control:
+	var p := _sheet_panel()
+	var v := LT.vbox(14)
+	p.add_child(v)
+	var lines: Array = report.get("lines", [])
+	var first := int(lines[0].get("p", 1)) if not lines.is_empty() else 1
+	var cur := int(view.get("period", 1))
+	var is_start := int(report.get("seq", 0)) == 1
+	v.add_child(_sheet_title("book", LT.ACCENT, str(report.get("title", "")), "" if is_start else "What happened at the end of the period"))
+
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.custom_minimum_size.y = mini(860, 78 * lines.size() + 130)
+	v.add_child(scroll)
+	var list := LT.vbox(10)
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(list)
+	var banner_done := false
+	for line in lines:
+		var lp := int(line.get("p", 1))
+		if not banner_done and (lp != first or is_start) and str(view.get("phase")) == "play":
+			banner_done = true
+			list.add_child(_chapter_banner(cur))
+		list.add_child(_note_row(line))
+	var ok := LT.button("Continue" if str(view.get("phase")) == "play" else "See your life story")
+	var seq := int(report.get("seq", 0))
+	ok.pressed.connect(func() -> void:
+		_report_seen = seq
+		_render())
+	v.add_child(ok)
+	return p
+
+
+func _chapter_banner(per: int) -> Control:
+	var romans := ["I", "II", "III", "IV", "V", "VI", "VII", "VIII"]
+	var ages: Array = view.get("ages", [27, 30])
+	var b := LT.panel(LT.ACCENT, 22, 18, false)
+	var h := LT.hbox(14)
+	b.add_child(h)
+	var t := LT.vbox(0)
+	t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	h.add_child(t)
+	t.add_child(LT.label("NEW CHAPTER", 22, Color(1, 1, 1, 0.8), true))
+	t.add_child(LT.label("Period %s  -  ages %d to %d" % [romans[clampi(per, 1, 8) - 1], int(ages[0]), int(ages[1])], 32, Color.WHITE, true))
+	h.add_child(LtIcon.make("heart", Color(1, 1, 1, 0.9), 44))
+	var m := MarginContainer.new()
+	m.add_theme_constant_override("margin_top", 8)
+	m.add_theme_constant_override("margin_bottom", 4)
+	m.add_child(b)
+	return m
+
+
+func _note_row(line: Dictionary) -> Control:
+	var tone := str(line.get("tone", ""))
+	var col := LT.GOOD if tone == "good" else (LT.BAD if tone == "bad" else LT.MUTED)
+	var h := LT.hbox(14)
+	var dot := LtIcon.make("heart" if tone == "good" else ("cross" if tone == "bad" else "clock"), col, 26)
+	dot.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	var m := MarginContainer.new()
+	m.add_theme_constant_override("margin_top", 6)
+	m.add_child(dot)
+	h.add_child(m)
+	h.add_child(LT.wrap(LT.label(str(line.get("t", "")), 28, LT.INK)))
+	return h
+
+
+func _story_sheet() -> Control:
+	var p := _sheet_panel()
+	var v := LT.vbox(16)
+	p.add_child(v)
+	var head := _sheet_title("book", LT.ACCENT, "Your story", "Keepsakes, memories and the diary")
+	var close := LT.ghost_button("Close", LT.INK, 70, 26)
+	close.custom_minimum_size.x = 130
+	close.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	close.pressed.connect(func() -> void:
+		_story_open = false
+		_render_overlay())
+	head.add_child(close)
+	v.add_child(head)
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	v.add_child(scroll)
+	scroll.add_child(_story_body(true))
+	return p
+
+
+func _story_body(with_diary: bool) -> Control:
+	var body := LT.vbox(14)
+	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var me_col := LT.ME
+	var partner_col := LT.PARTNER
+	var legend := LT.flow(8)
+	legend.add_child(LT.chip("heart", LT.CLOSE, "Together", Color(LT.CLOSE, 0.12), LT.INK, 22))
+	legend.add_child(LT.chip("person", me_col, "You", Color(me_col, 0.12), LT.INK, 22))
+	legend.add_child(LT.chip("person", partner_col, _partner_name(), Color(partner_col, 0.12), LT.INK, 22))
+	body.add_child(legend)
+
+	# One row per life period: ages on the left, everything remembered on the right.
+	var rows := {}
+	var ps: Dictionary = view.get("players", {})
+	var add := func(item: Dictionary, icon: String, col: Color) -> void:
+		var per := clampi(int(item.get("p", 1)), 1, 8)
+		if not rows.has(per):
+			rows[per] = []
+		rows[per].append([icon, col, str(item.get("t", ""))])
+	for it in view.get("keepsakes", []):
+		add.call(it, "heart", LT.CLOSE)
+	if ps.has(client.player_id):
+		for it in ps[client.player_id].get("memories", []):
+			add.call(it, "person", me_col)
+	if ps.has(_partner_id()):
+		for it in ps[_partner_id()].get("memories", []):
+			add.call(it, "person", partner_col)
+
+	var line := LT.panel(LT.SURFACE, 24, 20, false)
+	var lv := LT.vbox(0)
+	line.add_child(lv)
+	var ages := [27, 30, 35, 40, 45, 50, 55, 60, 65]
+	var cur := int(view.get("period", 1))
+	var last := cur if str(view.get("phase")) != "over" else 8
+	for per in range(1, last + 1):
+		var r := LT.hbox(16)
+		var left := LT.vbox(0)
+		left.custom_minimum_size.x = 110
+		left.add_child(LT.label("%d-%d" % [ages[per - 1], ages[per]], 26, LT.INK, true))
+		var romans := ["I", "II", "III", "IV", "V", "VI", "VII", "VIII"]
+		left.add_child(LT.label("Period %s" % romans[per - 1], 20, LT.MUTED))
+		r.add_child(left)
+		var f := LT.flow(8)
+		f.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var items: Array = rows.get(per, [])
+		if items.is_empty():
+			f.add_child(LT.label("now" if per == cur and str(view.get("phase")) != "over" else "-", 24, LT.MUTED))
+		for it in items:
+			f.add_child(LT.chip(it[0], it[1], it[2], Color(it[1], 0.1), LT.INK, 22))
+		r.add_child(f)
+		lv.add_child(r)
+		if per < last:
+			var sep := ColorRect.new()
+			sep.color = LT.LINE
+			sep.custom_minimum_size.y = 2
+			var m := MarginContainer.new()
+			m.add_theme_constant_override("margin_top", 12)
+			m.add_theme_constant_override("margin_bottom", 12)
+			m.add_child(sep)
+			lv.add_child(m)
+	body.add_child(line)
+
+	if with_diary:
+		var entries: Array = view.get("log", [])
+		var d := LT.panel(LT.SURFACE, 24, 20, false)
+		var dv := LT.vbox(10)
+		d.add_child(dv)
+		dv.add_child(LT.label("Diary", 32, LT.INK, true))
+		for i in range(entries.size() - 1, -1, -1):
+			dv.add_child(_note_row(entries[i]))
+		if entries.is_empty():
+			dv.add_child(LT.label("Nothing yet.", 26, LT.MUTED))
+		body.add_child(d)
+	return body
+
+
+const HELP := [
+	["heart", "Goal", "Live from 27 to 65 together. Your score at the end is stability + closeness (max 10)."],
+	["clock", "Time", "Each period you each have 4 personal time, plus 4 shared time. Every card costs 1-4 time."],
+	["career", "Your decks", "Career, learning, hobby and travel: tap one to see 3 cards, take one or skip. Each deck once per period."],
+	["home", "Together decks", "Home, family, trips and a hobby for two. One of you proposes a card, the other agrees. Saying no or skipping costs 1 stability."],
+	["coin", "Money", "Both salaries go into one purse at the start of each period. Rent and kids cost money every year."],
+	["energy", "Energy", "You rest +3 each period. Stressful jobs and kids drain it, hobbies refill it. At 0 you burn out (-1 stability)."],
+	["shield", "Stability", "Grows with a home, kids, shared hobbies and closeness 7+. Drops when you disagree, drift apart, leave shared time unused or go into debt."],
+	["book", "Surprises", "Two unexpected events every period: one at the start, one at the end."],
+]
+
+
+func _help_sheet() -> Control:
+	var p := _sheet_panel()
+	var v := LT.vbox(16)
+	p.add_child(v)
+	var head := _sheet_title("book", LT.ACCENT, "How to play", "Co-op: you win or lose together")
+	var close := LT.ghost_button("Close", LT.INK, 70, 26)
+	close.custom_minimum_size.x = 130
+	close.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	close.pressed.connect(func() -> void:
+		_help_open = false
+		_render_overlay())
+	head.add_child(close)
+	v.add_child(head)
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	v.add_child(scroll)
+	var list := LT.vbox(12)
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(list)
+	var cols := [LT.CLOSE, LT.TIME, LT.deck_color("career"), LT.deck_color("home"), LT.MONEY, LT.ENERGY, LT.STABLE, LT.ACCENT]
+	for i in HELP.size():
+		var item: Array = HELP[i]
+		var row := LT.panel(LT.SURFACE, 22, 18, false)
+		var h := LT.hbox(16)
+		row.add_child(h)
+		var ic := LifeCard.badge(item[0], cols[i], 56)
+		ic.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+		h.add_child(ic)
+		var tv := LT.vbox(2)
+		tv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tv.add_child(LT.label(item[1], 30, LT.INK, true))
+		tv.add_child(LT.wrap(LT.label(item[2], 26, LT.MUTED)))
+		h.add_child(tv)
+		list.add_child(row)
+	return p
+
+
+# --- Final ----------------------------------------------------------------------
+
+func _build_final() -> Control:
+	var root := LT.vbox(14)
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	root.add_child(scroll)
+	var v := LT.vbox(18)
+	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(v)
+	var fin: Dictionary = view.get("final", {}) if view.get("final") is Dictionary else {}
+	v.add_child(LT.spacer(10))
+	v.add_child(_hearts_art(170))
+	var age := LT.label("Retired at 65", 30, LT.ACCENT, true)
+	age.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(age)
+	var t := LT.wrap(LT.label(str(fin.get("title", "The end")), 54, LT.INK, true))
+	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(t)
+	var tx := LT.wrap(LT.label(str(fin.get("text", "")), 30, LT.MUTED))
+	tx.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(tx)
+
+	var sc := LT.panel()
+	var sh := LT.hbox(0)
+	sc.add_child(sh)
+	sh.add_child(_stat("shield", LT.STABLE, str(int(view.get("stability", 0))), "Stability"))
+	sh.add_child(LT.label("+", 40, LT.MUTED))
+	sh.add_child(_stat("heart", LT.CLOSE, str(int(view.get("closeness", 0))), "Closeness"))
+	sh.add_child(LT.label("=", 40, LT.MUTED))
+	sh.add_child(_stat("star", Color("f59f00"), str(int(fin.get("score", 0))), "Score"))
+	v.add_child(sc)
+	v.add_child(_story_body(false))
+
+	var again := LT.button("Live another life")
+	again.pressed.connect(func() -> void: _send({"type": "restart"}))
+	root.add_child(again)
+	return root
+
+
+# --- Shell ----------------------------------------------------------------------
+
+func _build_shell() -> void:
+	set_anchors_preset(Control.PRESET_FULL_RECT)
+	var bg := ColorRect.new()
+	bg.color = LT.BG
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(bg)
+	var deco := Control.new()
+	deco.set_anchors_preset(Control.PRESET_FULL_RECT)
+	deco.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	deco.draw.connect(func() -> void:
+		var w := deco.size.x
+		var hh := deco.size.y
+		deco.draw_circle(Vector2(w * 1.02, hh * 0.08), w * 0.42, Color(LT.ACCENT, 0.07), true, -1.0, true)
+		deco.draw_circle(Vector2(-w * 0.1, hh * 0.55), w * 0.38, Color(LT.MONEY, 0.07), true, -1.0, true)
+		deco.draw_circle(Vector2(w * 0.9, hh * 1.0), w * 0.5, Color(LT.STABLE, 0.06), true, -1.0, true))
+	deco.resized.connect(deco.queue_redraw)
+	add_child(deco)
+
+	# Menu
+	_menu = MarginContainer.new()
+	_menu.set_anchors_preset(Control.PRESET_FULL_RECT)
+	for side in ["left", "right"]:
+		_menu.add_theme_constant_override("margin_" + side, 48)
+	_menu.add_theme_constant_override("margin_top", 60)
+	_menu.add_theme_constant_override("margin_bottom", 60)
+	add_child(_menu)
+	var mv := LT.vbox(26)
+	_menu.add_child(mv)
+	mv.add_child(LT.spacer(0, true))
+	mv.add_child(_hearts_art(300))
+	var title := LT.label("Life Together", 76, LT.INK, true)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	mv.add_child(title)
+	var sub := LT.wrap(LT.label("A life for two, from 27 to 65.\nEach of you plays on your own phone.", 30, LT.MUTED))
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	mv.add_child(sub)
+	_menu_note = LT.wrap(LT.label("", 28, LT.BAD))
+	_menu_note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	mv.add_child(_menu_note)
+	mv.add_child(LT.spacer(0, true))
+	var ng := LT.button("New game")
+	ng.pressed.connect(_on_new_game)
+	mv.add_child(ng)
+	var jn := LT.ghost_button("Join with a code")
+	jn.pressed.connect(_on_join)
+	mv.add_child(jn)
+	_rejoin_btn = LT.ghost_button("Rejoin")
+	_rejoin_btn.pressed.connect(_on_rejoin)
+	mv.add_child(_rejoin_btn)
+
+	# Game screen
+	_screen = MarginContainer.new()
+	_screen.set_anchors_preset(Control.PRESET_FULL_RECT)
+	for side in ["left", "right"]:
+		_screen.add_theme_constant_override("margin_" + side, 22)
+	_screen.add_theme_constant_override("margin_top", 26)
+	_screen.add_theme_constant_override("margin_bottom", 22)
+	_screen.visible = false
+	add_child(_screen)
+
+	_overlay = Control.new()
+	_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_overlay.visible = false
+	add_child(_overlay)
+
+	_warning = LT.label("Can't reach the server - retrying...", 26, Color.WHITE, true)
+	_warning.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_warning.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	var wsb := LT.box(LT.BAD, 0, 10)
+	_warning.add_theme_stylebox_override("normal", wsb)
+	_warning.visible = false
+	add_child(_warning)
+
+	_toast = LT.panel(LT.INK, 30, 22, true)
+	_toast.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_toast.anchor_left = 0.08
+	_toast.anchor_right = 0.92
+	_toast.offset_left = 0
+	_toast.offset_right = 0
+	_toast.offset_top = -260
+	_toast.offset_bottom = -170
+	_toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_toast.visible = false
+	_toast_label = LT.wrap(LT.label("", 28, Color.WHITE))
+	_toast_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_toast.add_child(_toast_label)
+	add_child(_toast)
+
+
+func _show_toast(text: String) -> void:
+	_toast_label.text = text
+	_toast_left = 3.0
+	_toast.visible = true
+	_toast.modulate.a = 1.0
+
+
+## Little drawing for the title screens: a house with two hearts.
+func _hearts_art(px: float) -> Control:
+	var c := Control.new()
+	c.custom_minimum_size = Vector2(px, px * 0.8)
+	c.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var house := LtIcon.make("home", LT.deck_color("home"), px * 0.72)
+	house.position = Vector2(px * 0.14, px * 0.04)
+	house.size = Vector2(px * 0.72, px * 0.72)
+	c.add_child(house)
+	var h1 := LtIcon.make("heart", LT.CLOSE, px * 0.26)
+	h1.position = Vector2(px * 0.0, px * 0.5)
+	h1.size = Vector2(px * 0.26, px * 0.26)
+	h1.rotation = -0.25
+	c.add_child(h1)
+	var h2 := LtIcon.make("heart", LT.ACCENT.lightened(0.2), px * 0.2)
+	h2.position = Vector2(px * 0.8, px * 0.46)
+	h2.size = Vector2(px * 0.2, px * 0.2)
+	h2.rotation = 0.25
+	c.add_child(h2)
+	return c
+
+
+func _make_theme() -> Theme:
+	var t := Theme.new()
+	t.default_font_size = 30
+	t.set_color("font_color", "Label", LT.INK)
+	# Thin scrollbars that don't fight the touch scrolling.
+	var grab := LT.box(Color(0, 0, 0, 0.18), 4, 0)
+	grab.content_margin_left = 4
+	grab.content_margin_right = 4
+	var empty := StyleBoxEmpty.new()
+	for part in ["grabber", "grabber_highlight", "grabber_pressed"]:
+		t.set_stylebox(part, "VScrollBar", grab)
+	t.set_stylebox("scroll", "VScrollBar", empty)
+	t.set_stylebox("scroll_focus", "VScrollBar", empty)
+	return t

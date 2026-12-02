@@ -3,7 +3,9 @@
 
 import type { GameRules } from "../rules";
 import { highcard } from "./highcard";
+import { lifeTogether } from "./life-together";
 
 export const games: Record<string, GameRules<any>> = {
   highcard,
+  "life-together": lifeTogether,
 };
