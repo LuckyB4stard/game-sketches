@@ -20,7 +20,7 @@ var _warning: Label
 
 var _sel := ""                 # selected card id in the open sheet
 var _sel_key := ""             # which offer the selection belongs to
-var _report_seen := 0
+var _report_seen := ""        # key of the last period report closed (saved, so a refresh doesn't repeat it)
 var _story_open := false
 var _help_open := false
 var _shared_hidden := ""       # key of a shared offer the player tucked away
@@ -47,6 +47,9 @@ func _ready() -> void:
 	client.error_received.connect(_on_error)
 	client.online_changed.connect(func(_o: bool) -> void: _render())
 
+	var cfg := ConfigFile.new()
+	if cfg.load(_SEEN_PATH) == OK:
+		_report_seen = str(cfg.get_value("seen", "report", ""))
 	theme = _make_theme()
 	_build_shell()
 
@@ -102,7 +105,7 @@ func _load_debug_view(path: String) -> void:
 	client.player_id = str(data.get("me", ""))
 	client.players = data.get("players", [])
 	client.room = "ABCD"
-	_report_seen = 999999 if not OS.get_cmdline_user_args().has("--report") else 0
+	_report_seen = "debug" if not OS.get_cmdline_user_args().has("--report") else ""
 	_on_state(data.get("view", {}), data.get("players", []))
 	if _shot_path != "":
 		_take_shot()
@@ -467,6 +470,11 @@ func _delta(key: String, value: int) -> int:
 	return d
 
 
+func _place_pop(pop: Control, n: Control) -> void:
+	if is_instance_valid(pop) and is_instance_valid(n):
+		pop.global_position = n.global_position + Vector2(n.size.x + 6, -12)
+
+
 func _stat(icon: String, col: Color, value: String, caption: String, delta := 0) -> Control:
 	var v := LT.vbox(2)
 	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -483,17 +491,18 @@ func _stat(icon: String, col: Color, value: String, caption: String, delta := 0)
 		var pop := LT.label(LT.signed(delta), 30, c, true)
 		pop.top_level = true
 		row.add_child(pop)
-		var tw := create_tween()
+		# Tweens are bound to the label: if a new state redraws the board
+		# mid-animation, they die with it instead of touching freed nodes
+		# (that crashed web builds).
+		var tw := n.create_tween()
 		tw.tween_interval(0.05)
-		tw.tween_callback(func() -> void:
-			pop.global_position = n.global_position + Vector2(n.size.x + 6, -12))
+		tw.tween_callback(_place_pop.bind(pop, n))
 		tw.tween_property(pop, "position:y", -44.0, 1.6).as_relative() \
 				.set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
 		tw.parallel().tween_property(pop, "modulate:a", 0.0, 1.0).set_delay(0.7)
-		var tw2 := create_tween()
+		var tw2 := n.create_tween()
 		tw2.tween_interval(0.6)
-		tw2.tween_method(func(t: float) -> void:
-			n.add_theme_color_override("font_color", c.lerp(LT.INK, t)), 0.0, 1.0, 1.2)
+		tw2.tween_property(n, "theme_override_colors/font_color", LT.INK, 1.2)
 	var cap := LT.label(caption, 22, LT.MUTED)
 	cap.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(cap)
@@ -552,10 +561,14 @@ func _section_head(title: String, sub: String, time_left: int, time_total: int, 
 
 func _deck_tiles(decks: Array, drawn: Array, time_left: int, blocked: String) -> Control:
 	var h := LT.hbox(12)
+	var empty: Array = view.get("emptyDecks", [])
 	for d in decks:
 		var deck := str(d)
 		var used := drawn.has(deck)
-		h.add_child(_deck_tile(deck, used, time_left <= 0 or blocked != "", blocked))
+		var why := blocked
+		if why == "" and empty.has(deck):
+			why = "Nothing new in %s for you right now" % LT.deck_name(deck).to_lower()
+		h.add_child(_deck_tile(deck, used, time_left <= 0 or why != "", why))
 	return h
 
 
@@ -776,7 +789,7 @@ func _render_overlay() -> void:
 		return
 	var phase := str(view.get("phase", ""))
 	var report = view.get("report")
-	if report is Dictionary and int(report.get("seq", 0)) > _report_seen and phase in ["play", "over"]:
+	if report is Dictionary and _report_key(report) != _report_seen and _report_seen != "debug" and phase in ["play", "over"]:
 		_overlay_kind = "report%d" % int(report.get("seq", 0))
 		_open_overlay(_report_sheet(report), true)
 		return
@@ -809,7 +822,14 @@ func _render_overlay() -> void:
 
 
 func _shared_key(o: Dictionary) -> String:
-	return "%s|%s|%s" % [o.get("deck"), o.get("by"), o.get("proposed")]
+	return "%s|%s|%s|%s" % [view.get("period"), o.get("deck"), o.get("by"), o.get("proposed")]
+
+
+const _SEEN_PATH := "user://life_together.cfg"
+
+
+func _report_key(report: Dictionary) -> String:
+	return "%s|%s|%s|%s" % [client.room, report.get("seq"), report.get("title"), view.get("period")]
 
 
 func _open_overlay(sheet: Control, from_bottom: bool) -> void:
@@ -838,7 +858,7 @@ func _open_overlay(sheet: Control, from_bottom: bool) -> void:
 		holder.position.y = 160.0 if from_bottom else 60.0
 		dim.modulate.a = 0.0
 		sheet.modulate.a = 0.0
-		var tw := create_tween().set_parallel().set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
+		var tw := holder.create_tween().set_parallel().set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
 		tw.tween_property(holder, "position:y", 0.0, 0.28)
 		tw.tween_property(sheet, "modulate:a", 1.0, 0.2)
 		tw.tween_property(dim, "modulate:a", 1.0, 0.2)
@@ -983,9 +1003,12 @@ func _report_sheet(report: Dictionary) -> Control:
 			list.add_child(_chapter_banner(cur))
 		list.add_child(_note_row(line))
 	var ok := LT.button("Continue" if str(view.get("phase")) == "play" else "See your life story")
-	var seq := int(report.get("seq", 0))
+	var key := _report_key(report)
 	ok.pressed.connect(func() -> void:
-		_report_seen = seq
+		_report_seen = key
+		var cfg := ConfigFile.new()
+		cfg.set_value("seen", "report", key)
+		cfg.save(_SEEN_PATH)
 		_render())
 	v.add_child(ok)
 	return p

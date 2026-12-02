@@ -847,6 +847,10 @@ export const lifeTogether: GameRules<State> = {
       report: s.report,
       log: s.log.slice(-30),
       players,
+      // Decks with nothing to offer right now (e.g. learning at the top level).
+      emptyDecks: s.phase === "play" && s.players[playerId]
+        ? [...PERSONAL, ...SHARED].filter((d) => !CARDS.some((k) => k.deck === d && eligible(s, k, playerId)))
+        : [],
       jobChoices: s.phase === "jobs" && s.players[playerId] ? s.players[playerId].jobChoices.map((c) => cardView(c, playerId, true)) : [],
       final: s.final,
     };
