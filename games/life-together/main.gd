@@ -335,8 +335,8 @@ func _render() -> void:
 	match str(view.get("phase", "lobby")):
 		"lobby":
 			_screen.add_child(_build_lobby())
-		"jobs":
-			_screen.add_child(_build_jobs())
+		"setup":
+			_screen.add_child(_build_setup())
 		"play":
 			_screen.add_child(_build_board())
 		"over":
@@ -390,7 +390,7 @@ func _build_lobby() -> Control:
 		row.add_child(LT.label("Waiting for your partner...", 32, LT.MUTED))
 		cv.add_child(row)
 
-	var info := LT.wrap(LT.label("A game for two, from 27 to retirement at 65. Make choices for yourself, agree on choices together, and build the most stable life you can.", 28, LT.MUTED))
+	var info := LT.wrap(LT.label("A game for two, from your own age to retirement at 65. Make choices for yourself, agree on choices together, and follow the life you secretly dream of.", 28, LT.MUTED))
 	info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(info)
 	var how := LT.ghost_button("How to play", LT.INK, 80, 28)
@@ -413,51 +413,192 @@ func _build_lobby() -> Control:
 	return v
 
 
-# --- First job ------------------------------------------------------------------
+# --- Setup: who you are and your secret life vision -------------------------------
 
-func _build_jobs() -> Control:
-	var v := LT.vbox(22)
-	v.add_child(LT.spacer(10))
-	v.add_child(LT.label("Age 27", 30, LT.ACCENT, true))
-	v.add_child(LT.wrap(LT.label("Choose your first job", 52, LT.INK, true)))
-	var choices: Array = view.get("jobChoices", [])
-	if choices.is_empty():
-		v.add_child(LT.wrap(LT.label("You start as %s." % _job_name(_me()), 32, LT.MUTED)))
-		v.add_child(LT.spacer(0, true))
-		var w := _center_message("Waiting for %s to pick a job..." % _partner_name())
-		v.add_child(w)
-		v.add_child(LT.spacer(0, true))
-		return v
-	v.add_child(LT.wrap(LT.label("Your salary pays into your shared purse. You can change jobs later.", 28, LT.MUTED)))
-	var key := "jobs"
-	if _sel_key != key:
-		_sel_key = key
-		_sel = ""
-	for c in choices:
-		var lc := LifeCard.create(c, str(c.get("id")) == _sel)
-		var id := str(c.get("id"))
-		lc.tapped.connect(func() -> void:
-			_sel = id
-			_render())
-		v.add_child(lc)
-	v.add_child(LT.spacer(0, true))
-	var b := LT.button("Pick a job" if _sel == "" else "Start as %s" % _card_name(choices, _sel))
-	b.disabled = _sel == ""
-	b.pressed.connect(func() -> void: _send({"type": "pickJob", "card": _sel}))
-	v.add_child(b)
-	return v
+func _setup_me() -> Dictionary:
+	return view.get("setups", {}).get(client.player_id, {})
 
 
-func _job_name(p: Dictionary) -> String:
-	var j = p.get("job")
-	return str(j.get("name")).to_lower() if j is Dictionary else "unemployed"
+func _build_setup() -> Control:
+	var root := LT.vbox(12)
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	root.add_child(scroll)
+	var v := LT.vbox(16)
+	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(v)
+	var st := _setup_me()
+	var ready: bool = st.get("ready", false)
+	v.add_child(LT.label("Before you start", 30, LT.ACCENT, true))
+	v.add_child(LT.wrap(LT.label("Who are you?", 52, LT.INK, true)))
+
+	# Shared start year
+	var yp := LT.panel(LT.SURFACE, 28, 20)
+	var yh := LT.hbox(12)
+	yp.add_child(yh)
+	var yt := LT.vbox(0)
+	yt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	yt.add_child(LT.label("Starting year", 30, LT.INK, true))
+	yt.add_child(LT.label("The same calendar for both of you", 22, LT.MUTED))
+	yh.add_child(yt)
+	var year := int(view.get("startYear", 2026))
+	yh.add_child(_stepper(str(year), func(d: int) -> void: _send({"type": "year", "year": year + d}), false))
+	v.add_child(yp)
+
+	# You
+	var mp := LT.panel(LT.SURFACE, 28, 20)
+	var mv := LT.vbox(14)
+	mp.add_child(mv)
+	var age := int(st.get("age", 27))
+	var ah := LT.hbox(12)
+	var at := LT.vbox(0)
+	at.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	at.add_child(LT.label("Your age", 30, LT.INK, true))
+	at.add_child(LT.label("Born %d  -  %d to %d" % [year - age, int(view.get("minAge", 18)), int(view.get("maxAge", 45))], 22, LT.MUTED))
+	ah.add_child(at)
+	ah.add_child(_stepper(str(age), func(d: int) -> void: _send({"type": "setup", "age": age + d}), ready))
+	mv.add_child(ah)
+	mv.add_child(_text_field("Profession", str(st.get("profession", "")), "e.g. nurse, carpenter, lawyer", "profession", "Your profession", ready))
+	mv.add_child(_text_field("Current position", str(st.get("position", "")), "optional, e.g. head nurse", "position", "Your current position", ready))
+	mv.add_child(LT.label("Career level", 28, LT.INK, true))
+	var lf := LT.flow(8)
+	var levels: Array = view.get("levels", [])
+	var max_level := int(st.get("maxLevel", 0))
+	var level := int(st.get("level", 0))
+	for i in levels.size():
+		var on := i == level
+		var b := LT.button(str(levels[i]), LT.deck_color("career") if on else Color(0, 0, 0, 0.06), Color.WHITE if on else LT.INK, 64, 24)
+		b.custom_minimum_size.x = 150
+		if i > max_level:
+			b.modulate.a = 0.35
+			var lv := str(levels[i]).to_lower()
+			b.pressed.connect(func() -> void: _show_toast("Too young to start as %s" % lv))
+		elif not ready:
+			b.pressed.connect(func() -> void: _send({"type": "setup", "level": i}))
+		lf.add_child(b)
+	mv.add_child(lf)
+	mv.add_child(_text_field("Ambition", str(st.get("ambition", "")), "optional, e.g. open my own clinic", "ambition", "Your professional ambition", ready))
+	v.add_child(mp)
+
+	# Secret life vision
+	var vp := LT.panel(LT.SURFACE, 28, 20)
+	var vv := LT.vbox(10)
+	vp.add_child(vv)
+	var total := int(st.get("total", 0))
+	var vh := LT.hbox(12)
+	var vt := LT.vbox(0)
+	vt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	vt.add_child(LT.label("Your life vision", 30, LT.INK, true))
+	vt.add_child(LT.wrap(LT.label("Secret! Share 100% between what matters to you. Revealed at the end.", 22, LT.MUTED)))
+	vh.add_child(vt)
+	var tl := LT.label("%d%%" % total, 40, LT.GOOD if total == 100 else LT.ACCENT, true)
+	tl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	vh.add_child(tl)
+	vv.add_child(vh)
+	var vision: Dictionary = st.get("vision", {})
+	for c in view.get("cats", []):
+		var cid := str(c.get("id"))
+		var row := LT.hbox(10)
+		var n := LT.wrap(LT.label(str(c.get("name")), 26, LT.INK))
+		n.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(n)
+		row.add_child(_stepper("%d%%" % int(vision.get(cid, 0)), func(d: int) -> void: _send({"type": "setup", "cat": cid, "delta": d}), ready, false))
+		vv.add_child(row)
+	v.add_child(vp)
+
+	# Partner
+	var pst: Dictionary = view.get("setups", {}).get(_partner_id(), {})
+	var pp := LT.panel(LT.SURFACE, 28, 16, false)
+	var ph := LT.hbox(14)
+	pp.add_child(ph)
+	ph.add_child(LifeCard.badge("check" if pst.get("ready", false) else "person", LT.PARTNER, 48))
+	var pt := LT.vbox(0)
+	pt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pt.add_child(LT.fit(LT.label(_partner_name(), 28, LT.INK, true)))
+	var prof := str(pst.get("profession", ""))
+	var desc := "%d%s" % [int(pst.get("age", 27)), (", " + prof) if prof != "" else ""]
+	pt.add_child(LT.fit(LT.label(desc + ("  -  ready" if pst.get("ready", false) else "  -  still choosing"), 22, LT.GOOD if pst.get("ready", false) else LT.MUTED)))
+	ph.add_child(pt)
+	v.add_child(pp)
+	v.add_child(LT.spacer(6))
+
+	if ready:
+		var h := LT.hbox(12)
+		var w := LT.panel(Color(LT.GOOD, 0.14), 38, 18, false)
+		w.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		w.custom_minimum_size.y = 100
+		var wh := LT.hbox(12)
+		wh.alignment = BoxContainer.ALIGNMENT_CENTER
+		w.add_child(wh)
+		wh.add_child(LtIcon.make("check", LT.GOOD, 36))
+		wh.add_child(LT.label("Waiting for %s" % _partner_name(), 30, LT.GOOD, true))
+		h.add_child(w)
+		var undo := LT.ghost_button("Change", LT.INK, 100, 30)
+		undo.custom_minimum_size.x = 180
+		undo.pressed.connect(func() -> void: _send({"type": "setupReady", "on": false}))
+		h.add_child(undo)
+		root.add_child(h)
+	else:
+		var problem := str(st.get("problem", ""))
+		var go := LT.button("I'm ready" if problem == "" else problem, LT.ACCENT if problem == "" else Color(LT.INK, 0.35), Color.WHITE, 100, 34 if problem == "" else 26)
+		go.pressed.connect(func() -> void: _send({"type": "setupReady", "on": true}))
+		root.add_child(go)
+	return root
 
 
-func _card_name(cards: Array, id: String) -> String:
-	for c in cards:
-		if str(c.get("id")) == id:
-			return str(c.get("name"))
-	return "?"
+## [-] value [+]. `big`: also -5/+5 is not offered; just one step each way.
+func _stepper(value: String, on_step: Callable, locked: bool, wide := true) -> Control:
+	var h := LT.hbox(6)
+	h.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var minus := LT.button("-", Color(0, 0, 0, 0.07), LT.INK, 68, 36)
+	minus.custom_minimum_size.x = 68
+	var plus := LT.button("+", Color(0, 0, 0, 0.07), LT.INK, 68, 36)
+	plus.custom_minimum_size.x = 68
+	var l := LT.label(value, 32, LT.INK, true)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.custom_minimum_size.x = 110 if wide else 86
+	h.add_child(minus)
+	h.add_child(l)
+	h.add_child(plus)
+	if locked:
+		h.modulate.a = 0.5
+	else:
+		minus.pressed.connect(func() -> void: on_step.call(-1))
+		plus.pressed.connect(func() -> void: on_step.call(1))
+	return h
+
+
+## A tappable row that asks for text (phone keyboard) and sends it as a setup field.
+func _text_field(title: String, value: String, hint: String, field: String, question: String, locked: bool) -> Control:
+	var b := Button.new()
+	b.focus_mode = Control.FOCUS_NONE
+	b.custom_minimum_size.y = 96
+	for stn in ["normal", "hover", "pressed", "focus", "disabled"]:
+		b.add_theme_stylebox_override(stn, LT.box(Color(0, 0, 0, 0.1 if stn == "pressed" else 0.05), 20, 10))
+	var m := MarginContainer.new()
+	m.set_anchors_preset(Control.PRESET_FULL_RECT)
+	m.add_theme_constant_override("margin_left", 20)
+	m.add_theme_constant_override("margin_right", 20)
+	m.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	b.add_child(m)
+	var t := LT.vbox(0)
+	t.alignment = BoxContainer.ALIGNMENT_CENTER
+	t.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	m.add_child(t)
+	t.add_child(LT.label(title, 22, LT.MUTED, true))
+	t.add_child(LT.fit(LT.label(value if value != "" else hint, 30, LT.INK if value != "" else Color(LT.MUTED, 0.7), value != "")))
+	if locked:
+		b.modulate.a = 0.6
+	else:
+		b.pressed.connect(func() -> void:
+			if not OS.has_feature("web"):
+				_show_toast("Text input works in the web version")
+				return
+			var text: String = await client.ask_text(question, value)
+			if text != "" and text != value:
+				_send({"type": "setup", field: text}))
+	return b
 
 
 # --- Board ----------------------------------------------------------------------
@@ -518,13 +659,12 @@ func _hero() -> Control:
 	var t := LT.vbox(0)
 	t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	h.add_child(t)
-	var dark := int(view.get("period", 1)) >= 7
+	var dark := int(view.get("stage", 1)) >= 7
 	var ink := Color.WHITE if dark else LT.INK
-	var title := LT.label("Period %s" % view.get("roman", "I"), 40, ink, true)
+	var title := LT.label("%d - %d" % [int(view.get("yearFrom", 0)), int(view.get("yearTo", 0))], 40, ink, true)
 	t.add_child(title)
-	var ages: Array = view.get("ages", [27, 30])
-	t.add_child(LT.label("Ages %d - %d" % [int(ages[0]), int(ages[1])], 26, Color(ink, 0.75), true))
-	t.add_child(LT.label("%d of %d" % [int(view.get("period", 1)), int(view.get("periods", 8))], 22, Color(ink, 0.6)))
+	t.add_child(LT.fit(LT.label("You %d  -  %s %d" % [int(_me().get("age", 0)), _partner_name(), int(_partner().get("age", 0))], 26, Color(ink, 0.75), true)))
+	t.add_child(LT.label("Period %d of %d" % [int(view.get("period", 1)), int(view.get("periods", 8))], 22, Color(ink, 0.6)))
 	for b in [["?", 64, func() -> void:
 				_help_open = true
 				_render_overlay()],
@@ -644,7 +784,7 @@ func _section_head(title: String, sub: String, time_left: int, time_total: int, 
 		t.add_child(LT.fit(LT.label(sub, 24, LT.MUTED)))
 	var tv := LT.vbox(2)
 	tv.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	var pips := LT.pips("clock", LT.TIME, time_left, time_total, 30, 5)
+	var pips := LT.pips("clock", LT.TIME, time_left, time_total, 30 if time_total <= 4 else 22, 5 if time_total <= 4 else 2)
 	pips.alignment = BoxContainer.ALIGNMENT_END
 	tv.add_child(pips)
 	var tl := LT.label("%d time left" % time_left, 22, LT.MUTED)
@@ -654,12 +794,12 @@ func _section_head(title: String, sub: String, time_left: int, time_total: int, 
 	return h
 
 
-func _deck_tiles(decks: Array, drawn: Array, time_left: int, blocked: String) -> Control:
+func _deck_tiles(decks: Array, drawn: Array, time_left: int, blocked: String, draws := 1) -> Control:
 	var h := LT.hbox(12)
 	var empty: Array = view.get("emptyDecks", [])
 	for d in decks:
 		var deck := str(d)
-		var used := drawn.has(deck)
+		var used := drawn.count(deck) >= draws
 		var why := blocked
 		if why == "" and empty.has(deck):
 			why = "Nothing new in %s for you right now" % LT.deck_name(deck).to_lower()
@@ -708,24 +848,24 @@ func _together_card() -> Control:
 	p.add_child(v)
 	var st := int(view.get("sharedTime", 0))
 	var me := _me()
-	v.add_child(_section_head("Together", "Choose as a couple", st, int(view.get("timePerPool", 4)), LT.ACCENT, "heart"))
+	v.add_child(_section_head("Together", "Choose as a couple", st, int(view.get("sharedPerPeriod", 8)), LT.ACCENT, "heart"))
 	var blocked := ""
 	if me.get("ready", false):
 		blocked = "You've ended this period"
 	elif view.get("sharedOffer") is Dictionary:
 		blocked = "Finish the open shared cards first"
-	v.add_child(_deck_tiles(["home", "family", "trip", "together"], view.get("sharedDrawn", []), st, blocked))
+	v.add_child(_deck_tiles(["home", "family", "trip", "together"], view.get("sharedDrawn", []), st, blocked, int(view.get("sharedDraws", 2))))
 	var f := LT.flow(8)
 	var home = view.get("home")
 	f.add_child(LT.chip("home", LT.deck_color("home"), str(home.get("name")) if home is Dictionary else "Renting", Color(LT.deck_color("home"), 0.12), LT.INK, 24))
 	if view.get("married", false):
 		f.add_child(LT.chip("heart", LT.CLOSE, "Married", Color(LT.CLOSE, 0.12), LT.INK, 24))
-	var kids := int(view.get("kids", 0))
-	if kids > 0:
-		f.add_child(LT.chip("child", LT.deck_color("family"), "%d kid%s at home" % [kids, "s" if kids > 1 else ""], Color(LT.deck_color("family"), 0.12), LT.INK, 24))
-	var grown := int(view.get("grownKids", 0))
-	if grown > 0:
-		f.add_child(LT.chip("child", LT.MUTED, "%d grown up" % grown, Color(0, 0, 0, 0.05), LT.INK, 24))
+	for ka in view.get("kidAges", []):
+		var a := int(ka)
+		if a < 20:
+			f.add_child(LT.chip("child", LT.deck_color("family"), "Child, newborn" if a <= 0 else "Child, %d" % a, Color(LT.deck_color("family"), 0.12), LT.INK, 24))
+		else:
+			f.add_child(LT.chip("child", LT.MUTED, "Grown up, %d" % a, Color(0, 0, 0, 0.05), LT.INK, 24))
 	var pet = view.get("pet")
 	if pet is Dictionary:
 		f.add_child(LT.chip("pet", Color("a0703c"), str(pet.get("name")).trim_prefix("Adopt a ").capitalize(), Color(Color("a0703c"), 0.12), LT.INK, 24))
@@ -766,16 +906,37 @@ func _energy_row(e: int, height: float) -> Control:
 
 func _life_chips(p: Dictionary) -> Control:
 	var f := LT.flow(8)
-	var job = p.get("job")
-	if job is Dictionary:
-		f.add_child(LT.chip("career", LT.deck_color("career"), "%s  %d/yr" % [job.get("name"), int(job.get("salary", 0))], Color(LT.deck_color("career"), 0.12), LT.INK, 24))
-	else:
-		f.add_child(LT.chip("career", LT.BAD, "No job", Color(LT.BAD, 0.12), LT.INK, 24))
-	f.add_child(LT.chip("star", Color("f59f00"), "Level %d" % int(p.get("level", 0)), Color(Color("f59f00"), 0.14), LT.INK, 24))
+	var work := str(p.get("work", "full"))
+	var cc := LT.deck_color("career")
+	var bg := Color(cc, 0.12)
+	match work:
+		"none":
+			f.add_child(LT.chip("career", LT.BAD, "%s - looking for work" % p.get("profession", ""), Color(LT.BAD, 0.12), LT.INK, 24))
+		"retired":
+			f.add_child(LT.chip("career", LT.MUTED, "Retired - pension %d/yr" % int(p.get("pension", 0)), Color(0, 0, 0, 0.05), LT.INK, 24))
+		_:
+			var extra := " (part-time)" if work == "part" else (" (own business)" if work == "business" else "")
+			f.add_child(LT.chip("career", cc, "%s%s  %d/yr" % [p.get("title", ""), extra, int(p.get("salary", 0))], bg, LT.INK, 24))
+	var sk: Dictionary = p.get("skills", {})
+	f.add_child(LT.chip("learning", LT.deck_color("learning"), "Skills %d / %d / %d" % [int(sk.get("craft", 0)), int(sk.get("people", 0)), int(sk.get("biz", 0))], Color(LT.deck_color("learning"), 0.12), LT.INK, 24))
 	var hob = p.get("hobby")
 	if hob is Dictionary:
 		f.add_child(LT.chip("hobby", LT.deck_color("hobby"), str(hob.get("name")), Color(LT.deck_color("hobby"), 0.12), LT.INK, 24))
-	return f
+	var box := LT.vbox(8)
+	box.add_child(f)
+	var notes: Array = ["Skills: profession / people / business"]
+	var amb := str(p.get("ambition", ""))
+	if amb != "":
+		notes.append("Ambition: " + amb)
+	var vis = p.get("vision")
+	if vis is Array and not vis.is_empty():
+		var parts: Array = []
+		for c in vis:
+			parts.append("%s %d%%" % [str(c.get("name")), int(c.get("weight", 0))])
+		notes.append("Your secret vision: " + ", ".join(parts))
+	for t in notes:
+		box.add_child(LT.wrap(LT.label(t, 22, LT.MUTED)))
+	return box
 
 
 func _partner_card() -> Control:
@@ -806,7 +967,7 @@ func _partner_card() -> Control:
 	var t := LT.vbox(0)
 	t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	h.add_child(t)
-	t.add_child(LT.fit(LT.label(_partner_name(), 28, LT.INK, true)))
+	t.add_child(LT.fit(LT.label("%s, %d" % [_partner_name(), int(pp.get("age", 0))], 28, LT.INK, true)))
 	t.add_child(LT.fit(LT.label(status, 22, col, true)))
 	var stats := LT.vbox(4)
 	stats.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -814,10 +975,12 @@ func _partner_card() -> Control:
 	e.alignment = BoxContainer.ALIGNMENT_END
 	e.add_child(LtIcon.make("energy", LT.ENERGY, 24))
 	e.add_child(LT.label("%d" % int(pp.get("energy", 0)), 24, LT.INK, true))
-	var job = pp.get("job")
-	e.add_child(LtIcon.make("career", LT.deck_color("career") if job is Dictionary else LT.BAD, 24))
-	var jl := LT.label(str(job.get("name")) if job is Dictionary else "No job", 22, LT.INK)
-	jl.custom_minimum_size.x = 0
+	var pw := str(pp.get("work", "full"))
+	e.add_child(LtIcon.make("career", LT.BAD if pw == "none" else LT.deck_color("career"), 24))
+	var jt := "Retired" if pw == "retired" else ("No job" if pw == "none" else str(pp.get("title", "")))
+	if jt.length() > 18:
+		jt = jt.left(17) + "..."
+	var jl := LT.label(jt, 22, LT.INK)
 	e.add_child(jl)
 	stats.add_child(e)
 	var pips := LT.pips("clock", LT.TIME, int(pp.get("time", 0)), int(view.get("timePerPool", 4)), 22, 4)
@@ -846,9 +1009,9 @@ func _end_button() -> Control:
 		h.add_child(undo)
 		return h
 	var st := int(view.get("sharedTime", 0))
-	var text := "End period %s" % view.get("roman", "")
+	var text := "End %d - %d" % [int(view.get("yearFrom", 0)), int(view.get("yearTo", 0))]
 	if _confirm_end:
-		text = "Sure? Unused shared time: -1 stability"
+		text = "Sure? %d shared time still unused" % st
 	var b := LT.button(text, LT.INK if not _confirm_end else LT.BAD)
 	if _confirm_end:
 		b.add_theme_font_size_override("font_size", 28)
@@ -1033,7 +1196,7 @@ func _offer_sheet(offer: Dictionary, shared: bool) -> Control:
 		back.pressed.connect(func() -> void: _send({"type": "answer", "yes": false}))
 		row.add_child(back)
 		return p
-	var skip := LT.ghost_button("Skip" if not shared else "Skip  (-1 stability)", LT.INK, 100, 28 if shared else 32)
+	var skip := LT.ghost_button("Skip", LT.INK, 100, 32)
 	skip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	skip.pressed.connect(func() -> void: _send({"type": "skipShared" if shared else "skip"}))
 	row.add_child(skip)
@@ -1042,9 +1205,21 @@ func _offer_sheet(offer: Dictionary, shared: bool) -> Control:
 	go.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	go.disabled = _sel == ""
 	go.pressed.connect(func() -> void:
+		if _sel == "switch":
+			_ask_new_profession()
+			return
 		_send({"type": "propose" if shared else "take", "card": _sel}))
 	row.add_child(go)
 	return p
+
+
+func _ask_new_profession() -> void:
+	if not OS.has_feature("web"):
+		_show_toast("Text input works in the web version")
+		return
+	var text: String = await client.ask_text("Your new profession")
+	if text != "":
+		_send({"type": "take", "card": "switch", "text": text})
 
 
 func _proposal_sheet(o: Dictionary) -> Control:
@@ -1057,11 +1232,11 @@ func _proposal_sheet(o: Dictionary) -> Control:
 	for c in o.get("cards", []):
 		if str(c.get("id")) == str(o.get("proposed")):
 			v.add_child(LifeCard.create(c, true))
-	var hint := LT.wrap(LT.label("Saying no costs 1 stability. Agreeing spends shared time and money.", 24, LT.MUTED))
+	var hint := LT.wrap(LT.label("Agreeing spends shared time and money. Saying no is fine - the other cards stay open.", 24, LT.MUTED))
 	v.add_child(hint)
 	var row := LT.hbox(12)
 	v.add_child(row)
-	var no := LT.ghost_button("No  (-1)", LT.BAD)
+	var no := LT.ghost_button("Rather not", LT.BAD)
 	no.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	no.pressed.connect(func() -> void: _send({"type": "answer", "yes": false}))
 	row.add_child(no)
@@ -1110,8 +1285,6 @@ func _report_sheet(report: Dictionary) -> Control:
 
 
 func _chapter_banner(per: int) -> Control:
-	var romans := ["I", "II", "III", "IV", "V", "VI", "VII", "VIII"]
-	var ages: Array = view.get("ages", [27, 30])
 	var b := LT.panel(LT.ACCENT, 22, 18, false)
 	var h := LT.hbox(14)
 	b.add_child(h)
@@ -1119,7 +1292,8 @@ func _chapter_banner(per: int) -> Control:
 	t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	h.add_child(t)
 	t.add_child(LT.label("NEW CHAPTER", 22, Color(1, 1, 1, 0.8), true))
-	t.add_child(LT.label("Period %s  -  ages %d to %d" % [romans[clampi(per, 1, 8) - 1], int(ages[0]), int(ages[1])], 32, Color.WHITE, true))
+	t.add_child(LT.label("%d - %d" % [int(view.get("yearFrom", 0)), int(view.get("yearTo", 0))], 32, Color.WHITE, true))
+	t.add_child(LT.fit(LT.label("Period %d of %d  -  you %d, %s %d" % [per, int(view.get("periods", 8)), int(_me().get("age", 0)), _partner_name(), int(_partner().get("age", 0))], 22, Color(1, 1, 1, 0.85))))
 	h.add_child(LtIcon.make("heart", Color(1, 1, 1, 0.9), 44))
 	var m := MarginContainer.new()
 	m.add_theme_constant_override("margin_top", 8)
@@ -1178,7 +1352,7 @@ func _story_body(with_diary: bool) -> Control:
 	var rows := {}
 	var ps: Dictionary = view.get("players", {})
 	var add := func(item: Dictionary, icon: String, col: Color) -> void:
-		var per := clampi(int(item.get("p", 1)), 1, 8)
+		var per := clampi(int(item.get("p", 1)), 1, int(view.get("periods", 8)))
 		if not rows.has(per):
 			rows[per] = []
 		rows[per].append([icon, col, str(item.get("t", ""))])
@@ -1194,16 +1368,17 @@ func _story_body(with_diary: bool) -> Control:
 	var line := LT.panel(LT.SURFACE, 24, 20, false)
 	var lv := LT.vbox(0)
 	line.add_child(lv)
-	var ages := [27, 30, 35, 40, 45, 50, 55, 60, 65]
+	var timeline: Array = view.get("timeline", [])
 	var cur := int(view.get("period", 1))
-	var last := cur if str(view.get("phase")) != "over" else 8
-	for per in range(1, last + 1):
+	var last := cur if str(view.get("phase")) != "over" else timeline.size()
+	for per in range(1, mini(last, timeline.size()) + 1):
+		var tp: Dictionary = timeline[per - 1]
+		var tages: Dictionary = tp.get("ages", {})
 		var r := LT.hbox(16)
 		var left := LT.vbox(0)
-		left.custom_minimum_size.x = 110
-		left.add_child(LT.label("%d-%d" % [ages[per - 1], ages[per]], 26, LT.INK, true))
-		var romans := ["I", "II", "III", "IV", "V", "VI", "VII", "VIII"]
-		left.add_child(LT.label("Period %s" % romans[per - 1], 20, LT.MUTED))
+		left.custom_minimum_size.x = 150
+		left.add_child(LT.label("%d-%d" % [int(tp.get("from", 0)), int(tp.get("to", 0)) % 100], 26, LT.INK, true))
+		left.add_child(LT.label("ages %d / %d" % [int(tages.get(client.player_id, 0)), int(tages.get(_partner_id(), 0))], 20, LT.MUTED))
 		r.add_child(left)
 		var f := LT.flow(8)
 		f.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1240,13 +1415,14 @@ func _story_body(with_diary: bool) -> Control:
 
 
 const HELP := [
-	["heart", "Goal", "Live from 27 to 65 together. Your score at the end is stability + closeness (max 10)."],
-	["clock", "Time", "Each period you each have 4 personal time, plus 4 shared time. Every card costs 1-4 time."],
-	["career", "Your decks", "Career, learning, hobby and travel: tap one to see 3 cards, take one or skip. Each deck once per period."],
-	["home", "Together decks", "Home, family, trips and a hobby for two. One of you proposes a card, the other agrees. Saying no or skipping costs 1 stability."],
-	["coin", "Money", "Both salaries go into one purse at the start of each period. Rent and kids cost money every year."],
-	["energy", "Energy", "You rest +3 each period. Stressful jobs and kids drain it, hobbies refill it. At 0 you burn out (-1 stability)."],
-	["shield", "Stability", "Grows with a home, kids, shared hobbies and closeness 7+. Drops when you disagree, drift apart, leave shared time unused or go into debt."],
+	["heart", "Goal", "Live together until you are both 65. At the end you get three results: how stable your shared life was, how close you stayed, and how much of each one's secret life vision came true."],
+	["clock", "Time", "Life moves in 5-year periods on one shared calendar. Each period you each have 4 personal time, plus 8 shared time. Every card costs 1-4 time."],
+	["career", "Your decks", "Career, skills, hobby and travel: tap one to see the cards, take one or skip. Each personal deck once per period."],
+	["star", "Career", "Learn skills in three branches (profession, people, business) to unlock promotions, your own business or an easier switch to a new profession. You retire at 65 on half pay, and keep playing."],
+	["home", "Together decks", "Home, family, trips and a hobby for two, each deck twice per period. One of you proposes a card, the other agrees or says no - saying no costs nothing."],
+	["coin", "Money", "Salaries and pensions go into one purse at the start of each period. Living costs, rent and kids cost money every year. Debt costs interest and stability."],
+	["energy", "Energy", "You rest +2 each period. Stressful jobs and kids drain it, hobbies refill it. At 0 you burn out (-1 stability)."],
+	["shield", "Stability", "Grows with a home, kids, shared hobbies and closeness 7+. Drops when you drift apart, burn out or go into debt."],
 	["book", "Surprises", "Two unexpected events every period: one at the start, one at the end."],
 ]
 
@@ -1271,7 +1447,7 @@ func _help_sheet() -> Control:
 	var list := LT.vbox(12)
 	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(list)
-	var cols := [LT.CLOSE, LT.TIME, LT.deck_color("career"), LT.deck_color("home"), LT.MONEY, LT.ENERGY, LT.STABLE, LT.ACCENT]
+	var cols := [LT.CLOSE, LT.TIME, LT.deck_color("career"), Color("f59f00"), LT.deck_color("home"), LT.MONEY, LT.ENERGY, LT.STABLE, LT.ACCENT]
 	for i in HELP.size():
 		var item: Array = HELP[i]
 		var row := LT.panel(LT.SURFACE, 22, 18, false)
@@ -1302,32 +1478,81 @@ func _build_final() -> Control:
 	scroll.add_child(v)
 	var fin: Dictionary = view.get("final", {}) if view.get("final") is Dictionary else {}
 	v.add_child(LT.spacer(10))
-	v.add_child(_hearts_art(170))
-	var age := LT.label("Retired at 65", 30, LT.ACCENT, true)
+	v.add_child(_hearts_art(150))
+	var age := LT.label("Both retired in %d" % int(view.get("yearTo", 0)), 30, LT.ACCENT, true)
 	age.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(age)
-	var t := LT.wrap(LT.label(str(fin.get("title", "The end")), 54, LT.INK, true))
+	var t := LT.wrap(LT.label("Your life together", 54, LT.INK, true))
 	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(t)
-	var tx := LT.wrap(LT.label(str(fin.get("text", "")), 30, LT.MUTED))
-	tx.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	v.add_child(tx)
-
-	var sc := LT.panel()
-	var sh := LT.hbox(0)
-	sc.add_child(sh)
-	sh.add_child(_stat("shield", LT.STABLE, str(int(view.get("stability", 0))), "Stability"))
-	sh.add_child(LT.label("+", 40, LT.MUTED))
-	sh.add_child(_stat("heart", LT.CLOSE, str(int(view.get("closeness", 0))), "Closeness"))
-	sh.add_child(LT.label("=", 40, LT.MUTED))
-	sh.add_child(_stat("star", Color("f59f00"), str(int(fin.get("score", 0))), "Score"))
-	v.add_child(sc)
+	var stab: Dictionary = fin.get("stability", {})
+	var clo: Dictionary = fin.get("closeness", {})
+	v.add_child(_result_card("shield", LT.STABLE, "Stability of your shared life", "%d points" % int(stab.get("points", 0)), str(stab.get("title", "")), str(stab.get("text", ""))))
+	v.add_child(_result_card("heart", LT.CLOSE, "Closeness", "%d%%" % int(clo.get("pct", 0)), str(clo.get("title", "")), str(clo.get("text", "")) + " (average closeness over all periods)"))
+	var visions: Dictionary = fin.get("visions", {})
+	for pid in [client.player_id, _partner_id()]:
+		if visions.has(pid):
+			v.add_child(_vision_card(pid, visions[pid]))
 	v.add_child(_story_body(false))
 
 	var again := LT.button("Live another life")
 	again.pressed.connect(func() -> void: _send({"type": "restart"}))
 	root.add_child(again)
 	return root
+
+
+func _result_card(icon: String, col: Color, title: String, value: String, verdict: String, text: String) -> Control:
+	var p := LT.panel(LT.SURFACE, 28, 20)
+	var h := LT.hbox(16)
+	p.add_child(h)
+	h.add_child(LifeCard.badge(icon, col, 64))
+	var tv := LT.vbox(2)
+	tv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tv.add_child(LT.wrap(LT.label(title, 24, LT.MUTED, true)))
+	tv.add_child(LT.wrap(LT.label(verdict, 34, LT.INK, true)))
+	tv.add_child(LT.wrap(LT.label(text, 22, LT.MUTED)))
+	h.add_child(tv)
+	var n := LT.label(value, 36, col, true)
+	n.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	h.add_child(n)
+	return p
+
+
+func _vision_card(pid: String, vis: Dictionary) -> Control:
+	var mine := pid == client.player_id
+	var col := LT.ME if mine else LT.PARTNER
+	var p := LT.panel(LT.SURFACE, 28, 20)
+	var v := LT.vbox(10)
+	p.add_child(v)
+	var h := LT.hbox(16)
+	h.add_child(LifeCard.badge("person", col, 56))
+	var tv := LT.vbox(0)
+	tv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tv.add_child(LT.label("Your life vision" if mine else "%s's life vision" % _partner_name(), 30, LT.INK, true))
+	var amb := str(view.get("players", {}).get(pid, {}).get("ambition", ""))
+	tv.add_child(LT.wrap(LT.label("Secret until now" + ((" - ambition: " + amb) if amb != "" else ""), 22, LT.MUTED)))
+	h.add_child(tv)
+	h.add_child(LT.label("%d%%" % int(vis.get("pct", 0)), 44, col, true))
+	v.add_child(h)
+	for part in vis.get("parts", []):
+		var row := LT.hbox(10)
+		var n := LT.wrap(LT.label("%s  (%d%% important)" % [part.get("name"), int(part.get("weight", 0))], 24, LT.INK))
+		n.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(n)
+		var got := int(part.get("got", 0))
+		var b := LT.bar(roundi(got / 10.0), 10, col, 14)
+		b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		b.size_flags_horizontal = Control.SIZE_SHRINK_END
+		b.custom_minimum_size.x = 170
+		row.add_child(b)
+		var gl := LT.label("%d%%" % got, 24, LT.INK, true)
+		gl.custom_minimum_size.x = 76
+		gl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		row.add_child(gl)
+		v.add_child(row)
+	var hint := LT.wrap(LT.label("Each line: how important it was, and how much of it came true.", 20, LT.MUTED))
+	v.add_child(hint)
+	return p
 
 
 # --- Shell ----------------------------------------------------------------------
@@ -1365,7 +1590,7 @@ func _build_shell() -> void:
 	var title := LT.label("Life Together", 76, LT.INK, true)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	mv.add_child(title)
-	var sub := LT.wrap(LT.label("A life for two, from 27 to 65.\nEach of you plays on your own phone.", 30, LT.MUTED))
+	var sub := LT.wrap(LT.label("A life for two, all the way to 65.\nEach of you plays on your own phone.", 30, LT.MUTED))
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	mv.add_child(sub)
 	_menu_note = LT.wrap(LT.label("", 28, LT.BAD))

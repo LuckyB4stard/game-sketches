@@ -17,7 +17,7 @@ const SKY_LOW := [Color("e6f5fb"), Color("dff1fa"), Color("d7eef8"), Color("f3e3
 
 
 func setup(v: Dictionary) -> void:
-	period = clampi(int(v.get("period", 1)), 1, 8)
+	period = clampi(int(v.get("stage", v.get("period", 1))), 1, 8)
 	var h = v.get("home")
 	home = str(h.get("id")) if h is Dictionary else ""
 	kids = int(v.get("kids", 0))

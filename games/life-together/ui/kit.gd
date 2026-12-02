@@ -23,7 +23,7 @@ const PARTNER := Color("e08a2b")
 
 const DECKS := {
 	"career": ["Career", "career", Color("4c6ef5")],
-	"learning": ["Learning", "learning", Color("7950f2")],
+	"learning": ["Skills", "learning", Color("7950f2")],
 	"hobby": ["Hobby", "hobby", Color("12a37e")],
 	"travel": ["Travel", "travel", Color("f08c00")],
 	"home": ["Home", "home", Color("d9622b")],
@@ -38,6 +38,7 @@ const FX := {
 	"closeness": ["heart", CLOSE],
 	"stability": ["shield", STABLE],
 	"level": ["star", Color("f59f00")],
+	"skill": ["learning", Color("7950f2")],
 	"child": ["child", Color("d6336c")],
 	"money": ["coin", MONEY],
 	"time": ["clock", TIME],
@@ -145,6 +146,8 @@ static func chip(icon: String, icon_color: Color, text: String, bg := Color(0, 0
 		var i := LtIcon.make(icon, icon_color, size * 1.05)
 		i.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		h.add_child(i)
+	if text.length() > 36:
+		text = text.left(35).strip_edges() + "..."  # chips don't wrap: keep them inside the phone
 	if text != "":
 		var l := label(text, size, fg)
 		l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER

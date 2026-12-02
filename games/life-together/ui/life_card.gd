@@ -62,7 +62,7 @@ func _build() -> void:
 	names.add_child(title)
 	var sub := _subtitle()
 	if sub != "":
-		names.add_child(LT.label(sub, 24, col))
+		names.add_child(LT.wrap(LT.label(sub, 24, col)))
 	var t := int(card.get("time", 0))
 	if t > 0:
 		var tv := LT.vbox(2)
@@ -114,6 +114,8 @@ func _build() -> void:
 
 func _subtitle() -> String:
 	var deck := str(card.get("deck", ""))
+	if str(card.get("sub", "")) != "":
+		return str(card.get("sub"))
 	if card.get("salary") != null:
 		var req = card.get("req")
 		var pay := "Job, %d per year" % int(card.get("salary"))
@@ -126,7 +128,7 @@ func _subtitle() -> String:
 		"family":
 			return "Family"
 		"learning":
-			return "Raises your career level"
+			return "A new skill"
 		"hobby", "together":
 			return "Stays until you replace it"
 		"home":
@@ -150,6 +152,8 @@ func _fx_chip(fx: Dictionary) -> Control:
 			text = "+%d level" % v
 		"child":
 			text = "baby"
+		"skill":
+			text = "+1 skill"
 	if fx.get("per", false):
 		text += " /period"
 	var col: Color = meta[1]

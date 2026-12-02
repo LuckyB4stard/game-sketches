@@ -1,12 +1,17 @@
-// Life Together: a co-op game for two. A couple lives from 27 to 65 in eight
-// life periods. Each period both partners spend personal time on their own
-// life (career, learning, hobbies, travel) and share four units of time on
+// Life Together: a co-op game for two. Each partner starts at their own age
+// (18-45) with their own profession, on one shared calendar. Life is played in
+// five-year periods: each period both partners spend 4 personal time units on
+// their own life (career, skills, hobbies, travel) and share 8 time units on
 // decisions they must agree on (home, family, trips, shared hobbies). Two
-// unexpected events hit every period. Goal: as much shared stability as
-// possible at 65 (final score = stability + closeness).
+// unexpected events hit every period. Each partner retires at 65; the game ends
+// when both are 65.
 //
-// Rules doc: "Pravila drustvene igre - radna verzija". Its open questions are
-// answered here; see RULES in games/life-together/README.md.
+// At the start each partner secretly splits 100% of importance between five
+// life categories (their life vision). At the end there are three results:
+// stability of the shared life, closeness, and each partner's own vision.
+//
+// Rules docs: games/life-together/README.md, review-1-pocetna-pravila.md and
+// review-1-decisions.md (how this file fills in that doc's open points).
 
 import { type Ctx, type GameRules, RuleError } from "../rules";
 
@@ -23,18 +28,17 @@ interface Card {
   time: number; // time units (personal pool or shared pool)
   money?: number; // from the shared purse
   energy?: number; // personal: from that player; shared: from each partner
-  from: number; // first period it can be offered (1..8)
-  to: number; // last period
-  // jobs
-  salary?: number; // per year
-  stress?: number; // energy lost per period (negative = gained)
-  req?: number; // career level needed
+  from: number; // age band it can be offered in: see ageFrom / ageTo
+  to: number;
+  // career moves (built per player, see dynCard)
+  salary?: number; // per year after the move
+  stress?: number;
+  sub?: string; // subtitle shown on the card
   // effects when taken
-  level?: number; // + career level
-  maxLevel?: number; // ...but never above this
   gain?: number; // + energy now (shared: both)
   closeness?: number;
   stability?: number;
+  skill?: boolean;
   // effects every period while active (hobbies, homes)
   perEnergy?: number;
   perCloseness?: number;
@@ -44,6 +48,7 @@ interface Card {
   pet?: boolean;
   marry?: boolean;
   once?: boolean;
+  big?: boolean; // a big home (counts extra for the home vision)
   needs?: "home" | "kid" | "grownKid" | "married";
   note?: string;
 }
@@ -52,39 +57,12 @@ function c(deck: Deck, id: string, name: string, time: number, from: number, to:
   return { id, deck, name, time, from, to, ...rest };
 }
 
+// `from`/`to` are life stages 1..8 (1 = under 30, 2 = 30-34, ... 8 = 60+).
+// Personal cards check that player's age, shared cards the couple's average age.
+const ageFrom = (stage: number) => (stage <= 1 ? 0 : 25 + 5 * (stage - 1));
+const ageTo = (stage: number) => (stage >= 8 ? 999 : 29 + 5 * (stage - 1));
+
 const CARDS: Card[] = [
-  // Career: a job stays until replaced. Switching costs energy.
-  c("career", "intern", "Intern", 2, 1, 2, { salary: 2, stress: 1, req: 0, energy: 1 }),
-  c("career", "barista", "Barista", 2, 1, 4, { salary: 2, stress: 0, req: 0, energy: 1 }),
-  c("career", "shop", "Shop assistant", 2, 1, 6, { salary: 3, stress: 1, req: 0, energy: 1 }),
-  c("career", "driver", "Delivery driver", 2, 1, 6, { salary: 3, stress: 1, req: 0, energy: 1 }),
-  c("career", "clerk", "Office clerk", 2, 1, 8, { salary: 4, stress: 1, req: 0, energy: 2 }),
-  c("career", "sales", "Sales rep", 2, 1, 7, { salary: 5, stress: 2, req: 0, energy: 2 }),
-  c("career", "junior_dev", "Junior developer", 2, 1, 4, { salary: 5, stress: 1, req: 1, energy: 2 }),
-  c("career", "teacher", "Teacher", 2, 1, 8, { salary: 4, stress: 1, req: 1, energy: 2 }),
-  c("career", "nurse", "Nurse", 2, 1, 8, { salary: 5, stress: 2, req: 1, energy: 2 }),
-  c("career", "designer", "Graphic designer", 2, 1, 7, { salary: 5, stress: 1, req: 1, energy: 2 }),
-  c("career", "chef", "Chef", 2, 1, 7, { salary: 5, stress: 2, req: 1, energy: 2 }),
-  c("career", "freelancer", "Freelancer", 2, 2, 8, { salary: 5, stress: 0, req: 1, energy: 2 }),
-  c("career", "engineer", "Engineer", 2, 2, 8, { salary: 7, stress: 2, req: 2, energy: 2 }),
-  c("career", "manager", "Team manager", 2, 2, 8, { salary: 7, stress: 2, req: 2, energy: 2 }),
-  c("career", "business", "Own business", 3, 2, 7, { salary: 9, stress: 3, req: 2, energy: 3 }),
-  c("career", "doctor", "Doctor", 3, 3, 8, { salary: 9, stress: 3, req: 3, energy: 3 }),
-  c("career", "lawyer", "Lawyer", 3, 3, 8, { salary: 9, stress: 3, req: 3, energy: 3 }),
-  c("career", "director", "Director", 3, 4, 8, { salary: 11, stress: 3, req: 3, energy: 3 }),
-  c("career", "consultant", "Consultant", 2, 5, 8, { salary: 8, stress: 1, req: 3, energy: 2 }),
-  c("career", "parttime", "Part-time job", 1, 6, 8, { salary: 2, stress: -1, req: 0, energy: 0 }),
-
-  // Learning: raises career level (better jobs).
-  c("learning", "online", "Online course", 1, 1, 8, { money: 1, energy: 1, level: 1, maxLevel: 1 }),
-  c("learning", "workshop", "Weekend workshop", 1, 1, 8, { money: 2, level: 1, maxLevel: 1 }),
-  c("learning", "evening", "Evening classes", 2, 1, 7, { money: 3, energy: 2, level: 1 }),
-  c("learning", "masters", "Master's degree", 4, 1, 4, { money: 8, energy: 3, level: 2 }),
-  c("learning", "certificate", "Professional certificate", 2, 2, 8, { money: 4, energy: 1, level: 1 }),
-  c("learning", "language", "Learn a language", 2, 1, 8, { money: 2, energy: 1, level: 1, maxLevel: 2 }),
-  c("learning", "mentor", "Find a mentor", 1, 2, 8, { energy: 1, level: 1, maxLevel: 2 }),
-  c("learning", "conference", "Conference abroad", 2, 1, 8, { money: 2, gain: 1, level: 1, maxLevel: 3 }),
-
   // Personal hobby: one at a time, gives energy every period.
   c("hobby", "running", "Running", 1, 1, 7, { money: 1, gain: 1, perEnergy: 1 }),
   c("hobby", "guitar", "Guitar lessons", 2, 1, 8, { money: 3, gain: 1, perEnergy: 1, closeness: 1, note: "Serenades included" }),
@@ -113,8 +91,8 @@ const CARDS: Card[] = [
   c("home", "flat", "Cozy flat", 2, 1, 8, { money: 24, stability: 1, perStability: 1 }),
   c("home", "apartment", "City apartment", 3, 2, 8, { money: 40, stability: 2, perStability: 2 }),
   c("home", "cottage", "Countryside cottage", 3, 3, 8, { money: 45, stability: 1, closeness: 1, perStability: 2 }),
-  c("home", "house", "Family house", 3, 2, 8, { money: 55, stability: 2, closeness: 1, perStability: 2 }),
-  c("home", "villa", "Villa with a garden", 4, 4, 8, { money: 90, stability: 3, closeness: 1, perStability: 3 }),
+  c("home", "house", "Family house", 3, 2, 8, { money: 55, stability: 2, closeness: 1, perStability: 2, big: true }),
+  c("home", "villa", "Villa with a garden", 4, 4, 8, { money: 90, stability: 3, closeness: 1, perStability: 3, big: true }),
   c("home", "renovate", "Renovate the home", 2, 2, 8, { money: 10, stability: 1, closeness: 1, needs: "home" }),
 
   // Family
@@ -131,6 +109,7 @@ const CARDS: Card[] = [
   c("family", "grandkids", "Babysit the grandkids", 2, 6, 8, { stability: 2, closeness: 1, needs: "grownKid" }),
 
   // Trips together: become keepsakes at the end of the period.
+  c("trip", "picnic", "Picnic in the park", 1, 1, 8, { closeness: 1, note: "Free - always an option" }),
   c("trip", "lake", "Weekend at the lake", 1, 1, 8, { money: 2, gain: 1, closeness: 1 }),
   c("trip", "camping", "Camping trip", 1, 1, 5, { money: 1, closeness: 1 }),
   c("trip", "mountains", "Mountain cabin", 1, 1, 8, { money: 3, gain: 2, closeness: 1 }),
@@ -158,23 +137,100 @@ const CARDS: Card[] = [
 
 const CARD: Record<string, Card> = Object.fromEntries(CARDS.map((k) => [k.id, k]));
 
-// --- Periods ------------------------------------------------------------------
+// --- Career: levels and the skill tree -----------------------------------------
 
-const PERIODS: [number, number][] = [
-  [27, 30], [30, 35], [35, 40], [40, 45], [45, 50], [50, 55], [55, 60], [60, 65],
+type Work = "full" | "part" | "business" | "none" | "retired";
+type Branch = "craft" | "people" | "biz";
+const BRANCHES: Branch[] = ["craft", "people", "biz"];
+
+const LEVELS = ["Trainee", "Junior", "Mid-level", "Senior", "Lead", "Top expert"];
+const TOP = LEVELS.length - 1;
+const SALARY = [2, 3, 5, 7, 9, 11]; // per year, full time
+const STRESS = [0, 1, 1, 2, 2, 3]; // energy lost per period
+const BRANCH_NAME: Record<Branch, string> = { craft: "Profession", people: "People", biz: "Business" };
+const SKILL_NAMES: Record<Branch, string[]> = {
+  craft: ["Core skills", "Advanced skills", "Mastery"],
+  people: ["Communication", "Team leading", "Leadership"],
+  biz: ["Budgeting", "Networking", "Entrepreneurship"],
+};
+const SKILL_COST = [
+  { time: 1, money: 2, energy: 1 },
+  { time: 2, money: 4, energy: 1 },
+  { time: 2, money: 6, energy: 2 },
 ];
-const ROMAN = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII"];
-const years = (p: number) => PERIODS[p - 1][1] - PERIODS[p - 1][0];
+type Skills = Record<Branch, number>;
 
-const TIME = 4; // per pool per period
+/** Skills a level needs: [profession, people, business]; level 5 needs people 3 OR business 2. */
+function missingFor(sk: Skills, level: number): string {
+  const need: string[] = [];
+  const craft = [0, 0, 1, 2, 2, 3][level] ?? 3;
+  if (sk.craft < craft) need.push(`${BRANCH_NAME.craft} ${craft}`);
+  if (level === 4 && sk.people < 2) need.push("People 2");
+  if (level === 5 && sk.people < 3 && sk.biz < 2) need.push("People 3 or Business 2");
+  return need.length ? `Needs skills: ${need.join(", ")}` : "";
+}
+
+/** Skills a player starts with at a given level (so the start is consistent). */
+function startSkills(level: number): Skills {
+  return [
+    { craft: 0, people: 0, biz: 0 },
+    { craft: 0, people: 0, biz: 0 },
+    { craft: 1, people: 0, biz: 0 },
+    { craft: 2, people: 0, biz: 0 },
+    { craft: 2, people: 2, biz: 0 },
+    { craft: 3, people: 3, biz: 0 },
+  ][level];
+}
+
+const maxStartLevel = (age: number) => Math.max(0, Math.min(TOP, Math.floor((age - 18) / 5)));
+
+function salaryOf(work: Work, level: number): number {
+  if (work === "full") return SALARY[level];
+  if (work === "part") return Math.ceil(SALARY[level] / 2);
+  if (work === "business") return SALARY[level] + 3;
+  return 0;
+}
+
+function stressOf(work: Work, level: number): number {
+  if (work === "full") return STRESS[level];
+  if (work === "part") return Math.max(-1, STRESS[level] - 2);
+  if (work === "business") return Math.min(3, STRESS[level] + 1);
+  if (work === "retired") return -1;
+  return 0;
+}
+
+// --- Periods, time, money ---------------------------------------------------------
+
+const PERIOD_YEARS = 5;
+const RETIRE = 65;
+const MIN_AGE = 18;
+const MAX_AGE = 45;
+const TIME = 4; // personal time per player per period
+const SHARED_TIME = 8; // shared time per period
+const SHARED_DRAWS = 2; // each shared deck can be opened twice a period
 const MAX_ENERGY = 10;
 const MAX_CLOSENESS = 10;
 const RENT = 2; // per year without an own home
 const LIVING = 2; // per year, everyday costs for the household
 const KID_COST = 2; // per year per child at home
 const REST = 2; // energy back each period
-const KID_YEARS = 4; // periods a child lives at home
+const KID_HOME_YEARS = 20; // a child lives at home until 20
 const MAX_KIDS = 3;
+const DRIFT = 2; // closeness lost per period to everyday life
+const INTEREST = 0.1; // on debt, per period
+
+// --- Vision ---------------------------------------------------------------------
+
+type Cat = "career" | "family" | "home" | "travel" | "growth";
+const CATS: Cat[] = ["career", "family", "home", "travel", "growth"];
+const CAT_NAME: Record<Cat, string> = {
+  career: "Career & success",
+  family: "Family & relationships",
+  home: "Home & financial security",
+  travel: "Travel & experiences",
+  growth: "Personal growth & freedom",
+};
+const VISION_STEP = 10;
 
 // --- State --------------------------------------------------------------------
 
@@ -184,18 +240,37 @@ interface Note {
   tone?: "good" | "bad";
 }
 
+interface Setup {
+  age: number;
+  profession: string;
+  position: string;
+  level: number;
+  ambition: string;
+  vision: Record<Cat, number>;
+  ready: boolean;
+}
+
 interface PlayerState {
+  startAge: number;
+  profession: string;
+  position: string;
+  ambition: string;
+  vision: Record<Cat, number>;
   energy: number;
   level: number;
+  bestLevel: number;
+  startLevel: number;
+  skills: Skills;
+  work: Work;
+  pension: number; // per year once retired
   time: number;
-  job: string | null;
   hobby: string | null;
   memories: Note[];
   offer: { deck: Deck; cards: string[] } | null;
   drawn: Deck[];
   ready: boolean;
-  jobChoices: string[];
   leave: number; // time units lost next period (new baby)
+  stats: { travel: number; hobbies: number; skills: number; business: boolean; energy: number[] };
 }
 
 interface SharedOffer {
@@ -206,53 +281,75 @@ interface SharedOffer {
   proposedBy: string | null;
 }
 
+interface Final {
+  stability: { points: number; title: string; text: string };
+  closeness: { pct: number; title: string; text: string };
+  visions: Record<string, { pct: number; parts: { cat: Cat; name: string; weight: number; got: number }[] }>;
+}
+
 interface State {
-  phase: "lobby" | "jobs" | "play" | "over";
+  phase: "lobby" | "setup" | "play" | "over";
+  startYear: number;
+  setup: Record<string, Setup>;
+  periods: number;
+  totalYears: number;
   period: number;
   money: number;
   stability: number;
   closeness: number;
+  closeHist: number[];
   sharedTime: number;
   home: string | null;
-  kids: number[]; // birth periods
+  kids: number[]; // birth years
   pet: string | null;
   together: string | null;
   married: boolean;
   done: string[]; // once-only cards already used
   trips: string[]; // this period, become keepsakes at the end
+  tripCount: number;
   keepsakes: Note[];
   sharedDrawn: Deck[];
   sharedOffer: SharedOffer | null;
-  sharedActivity: boolean;
   event: { name: string; text: string; tone: "good" | "bad" | "" } | null;
   report: { seq: number; title: string; lines: Note[] } | null;
   log: Note[];
   eventDeck: string[];
   players: Record<string, PlayerState>;
-  final: { score: number; title: string; text: string } | null;
+  final: Final | null;
 }
 
-function newPlayer(): PlayerState {
-  return { energy: 7, level: 0, time: TIME, job: null, hobby: null, memories: [], offer: null, drawn: [], ready: false, jobChoices: [], leave: 0 };
+function newSetup(): Setup {
+  return { age: 27, profession: "", position: "", level: 1, ambition: "", vision: { career: 0, family: 0, home: 0, travel: 0, growth: 0 }, ready: false };
 }
 
 function fresh(): State {
   return {
-    phase: "lobby", period: 1, money: 5, stability: 0, closeness: 5, sharedTime: TIME,
-    home: null, kids: [], pet: null, together: null, married: false, done: [], trips: [], keepsakes: [],
-    sharedDrawn: [], sharedOffer: null, sharedActivity: false, event: null, report: null, log: [],
+    phase: "lobby", startYear: new Date().getFullYear(), setup: {}, periods: 8, totalYears: 38, period: 1,
+    money: 5, stability: 0, closeness: 5, closeHist: [], sharedTime: SHARED_TIME,
+    home: null, kids: [], pet: null, together: null, married: false, done: [], trips: [], tripCount: 0, keepsakes: [],
+    sharedDrawn: [], sharedOffer: null, event: null, report: null, log: [],
     eventDeck: [], players: {}, final: null,
   };
 }
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
+// --- Calendar -----------------------------------------------------------------------
+
+// Periods are 5 years; the last one takes what's left (3 to 7 years), so no period is tiny.
+const yearsOf = (s: State, p: number) => (p < s.periods ? PERIOD_YEARS : s.totalYears - PERIOD_YEARS * (s.periods - 1));
+const yearStart = (s: State, p: number) => s.startYear + PERIOD_YEARS * (p - 1);
+const ageAt = (s: State, pid: string, p = s.period) => s.players[pid].startAge + PERIOD_YEARS * (p - 1);
+const coupleAge = (s: State, all: string[]) => Math.floor(all.reduce((a, id) => a + ageAt(s, id), 0) / all.length);
+/** 1..8 for the picture (sky colour / sun): how far through the couple's life we are. */
+const stage = (s: State) => clamp(1 + Math.floor(((s.period - 1) / Math.max(1, s.periods - 1)) * 7), 1, 8);
+
 // --- Events -------------------------------------------------------------------
 
 interface Ev {
   id: string;
   name: string;
-  from?: number;
+  from?: number; // life stage, couple's average age
   to?: number;
   tone: "good" | "bad" | "";
   when?: (s: State, ids: string[]) => boolean;
@@ -261,16 +358,27 @@ interface Ev {
   pick?: (s: State, id: string) => boolean;
 }
 
-const activeKids = (s: State) => s.kids.filter((b) => s.period - b < KID_YEARS).length;
-const grownKids = (s: State) => s.kids.filter((b) => s.period - b >= KID_YEARS).length;
+const kidAge = (s: State, b: number) => yearStart(s, s.period) - b;
+const activeKids = (s: State) => s.kids.filter((b) => kidAge(s, b) < KID_HOME_YEARS).length;
+const grownKids = (s: State) => s.kids.filter((b) => kidAge(s, b) >= KID_HOME_YEARS).length;
 const energy = (s: State, id: string, d: number) => (s.players[id].energy = clamp(s.players[id].energy + d, 0, MAX_ENERGY));
 const close = (s: State, d: number) => (s.closeness = clamp(s.closeness + d, 0, MAX_CLOSENESS));
+const working = (p: PlayerState) => p.work === "full" || p.work === "part" || p.work === "business";
+const employed = (p: PlayerState) => p.work === "full" || p.work === "part";
+const canPromote = (p: PlayerState) => (p.work === "full" || p.work === "business") && p.level < TOP && missingFor(p.skills, p.level + 1) === "";
+const jobTitle = (p: PlayerState) => `${p.position} ${p.profession}`.trim();
+
+function setLevel(p: PlayerState, level: number) {
+  p.level = level;
+  p.bestLevel = Math.max(p.bestLevel, level);
+  p.position = LEVELS[level];
+}
 
 const EVENTS: Ev[] = [
-  { id: "promotion", name: "Promotion!", tone: "good", pick: (s, id) => !!s.players[id].job,
-    apply: (s, who, n) => { s.players[who].level = Math.min(3, s.players[who].level + 1); s.money += 4; return `${n(who)} gets promoted: +4 money and +1 career level.`; } },
-  { id: "layoffs", name: "Layoffs", tone: "bad", from: 2, pick: (s, id) => !!s.players[id].job,
-    apply: (s, who, n) => { const j = s.players[who].job!; s.players[who].memories.push({ p: s.period, t: `Worked as ${CARD[j].name.toLowerCase()}` }); s.players[who].job = null; energy(s, who, -1); return `${n(who)} loses the job as ${CARD[j].name.toLowerCase()}. No salary until a new job is found.`; } },
+  { id: "promotion", name: "Promotion!", tone: "good", pick: (s, id) => canPromote(s.players[id]),
+    apply: (s, who, n) => { const p = s.players[who]; setLevel(p, p.level + 1); s.money += 4; p.memories.push({ p: s.period, t: `Became ${jobTitle(p)}` }); return `${n(who)} is promoted to ${p.position.toLowerCase()}: +4 money and a higher salary.`; } },
+  { id: "layoffs", name: "Layoffs", tone: "bad", from: 2, pick: (s, id) => employed(s.players[id]),
+    apply: (s, who, n) => { const p = s.players[who]; p.memories.push({ p: s.period, t: `Worked as ${jobTitle(p)}` }); p.work = "none"; energy(s, who, -1); return `${n(who)} loses their job. No salary until a new one is found (career deck).`; } },
   { id: "inheritance", name: "Inheritance", tone: "good", from: 3,
     apply: (s) => { s.money += 12; return "A distant aunt leaves you 12 money."; } },
   { id: "car", name: "The car breaks down", tone: "bad",
@@ -279,7 +387,7 @@ const EVENTS: Ev[] = [
     apply: (s, _w, _n, ids) => { ids.forEach((id) => energy(s, id, -2)); return "You both catch the flu: -2 energy each."; } },
   { id: "pipe", name: "Burst pipe", tone: "bad",
     apply: (s) => { const cost = s.home ? 5 : 1; s.money -= cost; return s.home ? "Water everywhere. Fixing it costs 5 money." : "The landlord pays most of it. You lose 1 money."; } },
-  { id: "bonus", name: "Bonus at work", tone: "good", pick: (s, id) => !!s.players[id].job,
+  { id: "bonus", name: "Bonus at work", tone: "good", pick: (s, id) => working(s.players[id]),
     apply: (s, who, n) => { s.money += 5; return `${n(who)} gets a bonus: +5 money.`; } },
   { id: "friends", name: "Old friends visit", tone: "good",
     apply: (s) => { close(s, 1); s.money -= 1; return "A long night of stories: +1 closeness, -1 money."; } },
@@ -297,8 +405,8 @@ const EVENTS: Ev[] = [
     apply: (s, _w, _n, ids) => { s.money -= 2; ids.forEach((id) => energy(s, id, -1)); return "Sleepless nights: -2 money, -1 energy each."; } },
   { id: "kidstar", name: "Proud parents", tone: "good", when: (s) => activeKids(s) > 0,
     apply: (s) => { s.stability += 1; close(s, 1); return "Your kid wins a school prize: +1 stability, +1 closeness."; } },
-  { id: "surprise", name: "Surprise!", tone: "good", from: 2, to: 4, when: (s) => s.kids.length < MAX_KIDS,
-    apply: (s, _w, _n, ids) => { s.kids.push(s.period); s.keepsakes.push({ p: s.period, t: "Surprise baby" }); s.stability += 1; ids.forEach((id) => (s.players[id].leave = 1)); return "An unplanned baby is on the way! +1 stability. Next period you each have 1 less personal time."; } },
+  { id: "surprise", name: "Surprise!", tone: "good", from: 2, to: 4, when: (s, ids) => s.kids.length < MAX_KIDS && ids.every((id) => ageAt(s, id) <= 44),
+    apply: (s, _w, _n, ids) => { addKid(s, ids, yearStart(s, s.period) + Math.min(2, yearsOf(s, s.period) - 1)); s.keepsakes.push({ p: s.period, t: "Surprise baby" }); s.stability += 1; return "An unplanned baby is on the way! +1 stability. Next period you each have 1 less personal time."; } },
   { id: "crash", name: "Market crash", tone: "bad", from: 2, when: (s) => s.money > 10,
     apply: (s) => { const loss = Math.ceil(s.money * 0.2); s.money -= loss; return `Savings shrink by ${loss} money.`; } },
   { id: "boom", name: "Market boom", tone: "good", from: 2, when: (s) => s.money > 10,
@@ -317,7 +425,7 @@ const EVENTS: Ev[] = [
     apply: (s) => { s.money += 4; return "An old investment pays off: +4 money."; } },
   { id: "emptynest", name: "Empty nest", tone: "good", from: 5, when: (s) => grownKids(s) > 0,
     apply: (s, _w, _n, ids) => { ids.forEach((id) => energy(s, id, 2)); close(s, 1); return "The kids have moved out. Quiet house: +2 energy each, +1 closeness."; } },
-  { id: "jealous", name: "Too busy", tone: "bad", when: (s, ids) => ids.some((id) => (CARD[s.players[id].job ?? ""]?.stress ?? 0) >= 3),
+  { id: "jealous", name: "Too busy", tone: "bad", when: (s, ids) => ids.some((id) => stressOf(s.players[id].work, s.players[id].level) >= 3),
     apply: (s) => { close(s, -1); s.stability -= 1; return "Work eats every evening: -1 closeness, -1 stability."; } },
 ];
 const EVENT: Record<string, Ev> = Object.fromEntries(EVENTS.map((e) => [e.id, e]));
@@ -337,24 +445,99 @@ function log(s: State, t: string, tone?: "good" | "bad") {
   if (s.log.length > 60) s.log = s.log.slice(-60);
 }
 
-/** Can this card be offered at all right now (period, once, needs)? */
-function eligible(s: State, k: Card, pid: string): boolean {
-  if (s.period < k.from || s.period > k.to) return false;
-  if (k.once && s.done.includes(k.id)) return false;
+function addKid(s: State, all: string[], born: number) {
+  s.kids.push(born);
+  all.forEach((id) => (s.players[id].leave = 1));
+}
+
+/** Career moves and skills are built per player: they depend on level, skills and work. */
+function dynCard(s: State, id: string, pid: string): Card | null {
   const p = s.players[pid];
-  if (k.deck === "career" && p.job === k.id) return false;
+  if (!p) return null;
+  const L = p.level;
+  const base = { from: 1, to: 8 };
+  const job = (work: Work, level: number) => `${LEVELS[level]} ${p.profession} - ${salaryOf(work, level)}/yr`;
+  if (id.startsWith("sk_")) {
+    const br = id.slice(3) as Branch;
+    if (!BRANCHES.includes(br)) return null;
+    const tier = p.skills[br];
+    if (tier >= 3) return null;
+    const unlock = [1, 2, 3, 4, 5].find((lv) => lv > L && missingFor(p.skills, lv) !== "" && missingFor({ ...p.skills, [br]: tier + 1 }, lv) === "");
+    return {
+      ...base, id, deck: "learning", name: SKILL_NAMES[br][tier], ...SKILL_COST[tier], skill: true,
+      sub: `${BRANCH_NAME[br]} skill ${tier + 1} of 3${br === "craft" ? ` (${p.profession})` : ""}`,
+      note: br === "biz" && tier + 1 === 2 ? "Lets you start your own business" : unlock !== undefined ? `Opens the way to ${LEVELS[unlock].toLowerCase()}` : br === "craft" ? "Profession skills reset if you change profession" : "Stays with you if you change profession",
+    };
+  }
+  switch (id) {
+    case "promote": {
+      const nl = Math.min(TOP, L + 1);
+      return { ...base, id, deck: "career", name: p.work === "business" ? "Grow the business" : `Go for ${LEVELS[nl].toLowerCase()}`, time: 2, energy: 2,
+        salary: salaryOf(p.work, nl), stress: stressOf(p.work, nl), sub: job(p.work, nl), note: missingFor(p.skills, nl) || "You have the skills for it" };
+    }
+    case "newjob":
+      return { ...base, id, deck: "career", name: "Find a new job", time: 1, energy: 1, salary: salaryOf("full", L), stress: stressOf("full", L), sub: job("full", L) };
+    case "parttime":
+      return { ...base, id, deck: "career", name: "Go part-time", time: 1, salary: salaryOf("part", L), stress: stressOf("part", L), sub: `Half the pay, much less stress`, note: "You can go back to full time later" };
+    case "fulltime":
+      return { ...base, id, deck: "career", name: "Back to full time", time: 1, energy: 1, salary: salaryOf("full", L), stress: stressOf("full", L), sub: job("full", L) };
+    case "ownbiz":
+      return { ...base, id, deck: "career", name: "Start your own business", time: 3, money: 10, energy: 2, salary: salaryOf("business", L), stress: stressOf("business", L),
+        sub: `Your ${p.profession} business - ${salaryOf("business", L)}/yr`, note: p.skills.biz >= 2 ? "More money, more stress" : "Needs skills: Business 2" };
+    case "employee":
+      return { ...base, id, deck: "career", name: "Close the business", time: 1, salary: salaryOf("full", L), stress: stressOf("full", L), sub: `Back to a job: ${job("full", L)}` };
+    case "switch":
+      return { ...base, id, deck: "career", name: "Change profession", time: 3, money: 5, energy: 2, salary: salaryOf("full", Math.min(L, 1)), stress: stressOf("full", Math.min(L, 1)),
+        sub: "Retrain for a new field", note: `You start again as ${L >= 1 ? "junior" : "trainee"}. People and business skills stay; profession skills restart.` };
+  }
+  return null;
+}
+
+const CAREER_IDS = ["promote", "newjob", "parttime", "fulltime", "ownbiz", "employee", "switch"];
+const SKILL_IDS = BRANCHES.map((b) => `sk_${b}`);
+
+function cardOf(s: State, id: string, pid: string): Card | null {
+  return CARD[id] ?? dynCard(s, id, pid);
+}
+
+/** Can this card be offered at all right now (age, once, needs)? */
+function eligible(s: State, k: Card, pid: string, all: string[]): boolean {
+  const p = s.players[pid];
+  const shared = SHARED.includes(k.deck);
+  const age = shared ? coupleAge(s, all) : ageAt(s, pid);
+  if (age < ageFrom(k.from) || age > ageTo(k.to)) return false;
+  if (k.once && s.done.includes(k.id)) return false;
+  if (k.deck === "career") {
+    switch (k.id) {
+      case "promote": return (p.work === "full" || p.work === "business") && p.level < TOP;
+      case "newjob": return p.work === "none";
+      case "parttime": return p.work === "full";
+      case "fulltime": return p.work === "part";
+      case "ownbiz": return employed(p);
+      case "employee": return p.work === "business";
+      case "switch": return p.work !== "retired";
+    }
+  }
   if (k.deck === "hobby" && p.hobby === k.id) return false;
-  if (k.deck === "learning" && p.level >= (k.maxLevel ?? 3)) return false;
   if (k.deck === "home" && s.home === k.id) return false;
   if (k.deck === "together" && s.together === k.id) return false;
   if (k.marry && s.married) return false;
   if (k.child && s.kids.length >= MAX_KIDS) return false;
+  if (k.child && all.some((id) => ageAt(s, id) > 44)) return false;
   if (k.pet && s.pet) return false;
   if (k.needs === "home" && !s.home) return false;
   if (k.needs === "kid" && activeKids(s) === 0) return false;
   if (k.needs === "grownKid" && grownKids(s) === 0) return false;
   if (k.needs === "married" && !s.married) return false;
   return true;
+}
+
+function pool(s: State, deck: Deck, pid: string, all: string[]): Card[] {
+  let cards: (Card | null)[];
+  if (deck === "career") cards = CAREER_IDS.map((id) => dynCard(s, id, pid));
+  else if (deck === "learning") cards = SKILL_IDS.map((id) => dynCard(s, id, pid));
+  else cards = CARDS.filter((k) => k.deck === deck);
+  return cards.filter((k): k is Card => !!k && eligible(s, k, pid, all));
 }
 
 function homeResale(s: State): number {
@@ -372,27 +555,29 @@ function blocker(s: State, k: Card, pid: string, all: string[]): string {
   const shared = SHARED.includes(k.deck);
   const time = shared ? s.sharedTime : s.players[pid].time;
   if (k.time > time) return shared ? "Not enough shared time" : "Not enough time";
-  if (price(s, k) > s.money) return "Not enough money";
+  if (price(s, k) > Math.max(0, s.money)) return "Not enough money";
   const e = k.energy ?? 0;
   if (shared) {
     if (all.some((id) => s.players[id].energy < e)) return "Not enough energy";
   } else if (s.players[pid].energy < e) return "Not enough energy";
-  if (k.req !== undefined && s.players[pid].level < k.req) return `Needs career level ${k.req}`;
+  const p = s.players[pid];
+  if (k.id === "promote") return missingFor(p.skills, p.level + 1);
+  if (k.id === "ownbiz" && p.skills.biz < 2) return "Needs skills: Business 2";
   return "";
 }
 
-function draw(s: State, deck: Deck, pid: string, ctx: Ctx): string[] {
-  const pool = CARDS.filter((k) => k.deck === deck && eligible(s, k, pid));
-  return ctx.shuffle(pool).slice(0, 3).map((k) => k.id);
+function draw(s: State, deck: Deck, pid: string, ctx: Ctx, all: string[]): string[] {
+  return ctx.shuffle(pool(s, deck, pid, all)).slice(0, 3).map((k) => k.id);
 }
 
 function nextEvent(s: State, ctx: Ctx, all: string[]): Ev {
+  const age = coupleAge(s, all);
   for (let tries = 0; tries < 2; tries++) {
     if (s.eventDeck.length === 0) s.eventDeck = ctx.shuffle(EVENTS.map((e) => e.id));
     const idx = s.eventDeck.findIndex((id) => {
       const e = EVENT[id];
-      if (e.from && s.period < e.from) return false;
-      if (e.to && s.period > e.to) return false;
+      if (e.from && age < ageFrom(e.from)) return false;
+      if (e.to && age > ageTo(e.to)) return false;
       if (e.when && !e.when(s, all)) return false;
       if (e.pick && !all.some((pid) => e.pick!(s, pid))) return false;
       return true;
@@ -416,34 +601,42 @@ function runEvent(s: State, ctx: Ctx, all: string[]): { name: string; text: stri
 function startPeriod(s: State, ctx: Ctx, lines: Note[]) {
   const all = ids(ctx);
   const n = nameFn(ctx);
-  const y = years(s.period);
-  s.sharedTime = TIME;
+  const y = yearsOf(s, s.period);
+  const pn = s.period;
+  s.sharedTime = SHARED_TIME;
   s.sharedDrawn = [];
   s.sharedOffer = null;
-  s.sharedActivity = false;
   s.trips = [];
 
-  // Income and costs
+  // Income: salary for the working years, pension after 65.
   let income = 0;
-  for (const id of all) income += (CARD[s.players[id].job ?? ""]?.salary ?? 0) * y;
+  const parts: string[] = [];
+  for (const id of all) {
+    const p = s.players[id];
+    const workYears = p.work === "retired" ? 0 : clamp(RETIRE - ageAt(s, id), 0, y);
+    const sal = salaryOf(p.work, p.level) * workYears;
+    const pension = (p.work === "retired" ? p.pension : Math.max(1, Math.floor(salaryOf(p.work, p.level) / 2))) * (y - workYears);
+    income += sal + pension;
+    if (sal || pension) parts.push(`${n(id)} ${sal + pension}${pension ? " (pension)" : ""}`);
+  }
   const living = LIVING * y;
   const rent = s.home ? 0 : RENT * y;
   const kids = activeKids(s) * KID_COST * y;
   s.money += income - living - rent - kids;
   const costs = [`living ${living}`, rent ? `rent ${rent}` : "", kids ? `kids ${kids}` : ""].filter(Boolean).join(", ");
-  lines.push({ p: s.period, t: `Salaries for ${y} years: +${income} money. Costs: ${costs}.` });
+  lines.push({ p: pn, t: `${yearStart(s, pn)}-${yearStart(s, pn) + y}: income +${income}${parts.length ? ` (${parts.join(", ")})` : ""}. Costs: ${costs}.` });
 
   // Energy and time
   for (const id of all) {
     const p = s.players[id];
     p.time = TIME - p.leave;
-    if (p.leave) lines.push({ p: s.period, t: `${n(id)} is on parental leave: ${p.time} personal time.` });
+    if (p.leave) lines.push({ p: pn, t: `${n(id)} is on parental leave: ${p.time} personal time.` });
     p.leave = 0;
     p.drawn = [];
     p.offer = null;
     p.ready = false;
     let d = REST;
-    d -= CARD[p.job ?? ""]?.stress ?? 0;
+    d -= stressOf(p.work, p.level);
     d += CARD[p.hobby ?? ""]?.perEnergy ?? 0;
     d += CARD[s.together ?? ""]?.perEnergy ?? 0;
     d += CARD[s.pet ?? ""]?.perEnergy ?? 0;
@@ -453,7 +646,7 @@ function startPeriod(s: State, ctx: Ctx, lines: Note[]) {
   const tc = CARD[s.together ?? ""]?.perCloseness ?? 0;
   if (tc) {
     close(s, tc);
-    lines.push({ p: s.period, t: `${CARD[s.together!].name}: +${tc} closeness.`, tone: "good" });
+    lines.push({ p: pn, t: `${CARD[s.together!].name}: +${tc} closeness.`, tone: "good" });
   }
 
   const ev = runEvent(s, ctx, all);
@@ -466,6 +659,7 @@ function endPeriod(s: State, ctx: Ctx) {
   const n = nameFn(ctx);
   const lines: Note[] = [];
   const p = s.period;
+  const y = yearsOf(s, p);
   const add = (t: string, tone?: "good" | "bad") => {
     lines.push({ p, t, tone });
     log(s, t, tone);
@@ -474,16 +668,8 @@ function endPeriod(s: State, ctx: Ctx) {
   const ev = runEvent(s, ctx, all);
   add(`${ev.name}: ${ev.text}`, ev.tone || undefined);
 
-  if (s.sharedTime >= 2) {
-    s.stability -= 1;
-    add(`${s.sharedTime} shared time left unused: -1 stability.`, "bad");
-  }
-  close(s, -1);
-  add("Everyday life wears on you: -1 closeness.", "bad");
-  if (!s.sharedActivity) {
-    close(s, -1);
-    add("Nothing done together this period: another -1 closeness.", "bad");
-  }
+  close(s, -DRIFT);
+  add(`Everyday life wears on you: -${DRIFT} closeness.`, "bad");
   if (s.closeness >= 7) {
     s.stability += 1;
     add("You're close (7+ closeness): +1 stability.", "good");
@@ -513,45 +699,100 @@ function endPeriod(s: State, ctx: Ctx) {
     }
   }
   if (s.money < 0) {
-    s.stability -= 2;
-    add("You're in debt: -2 stability.", "bad");
+    const interest = Math.ceil(-s.money * INTEREST);
+    s.money -= interest;
+    s.stability -= 1;
+    add(`You're in debt: ${interest} interest and -1 stability.`, "bad");
   }
   for (const t of s.trips) s.keepsakes.push({ p, t: CARD[t].name });
   s.trips = [];
-  // Kids who leave home this period
-  for (const b of s.kids) if (p + 1 - b === KID_YEARS) add("A child grows up and moves out.", "good");
+  const nextYear = yearStart(s, p) + y;
+  for (const b of s.kids) {
+    const was = yearStart(s, p) - b;
+    const now = nextYear - b;
+    if (was < KID_HOME_YEARS && now >= KID_HOME_YEARS) {
+      add(`Your child born in ${b} grows up and moves out.`, "good");
+      s.keepsakes.push({ p, t: `Child (${b}) moves out` });
+    }
+  }
+  // Retirement at 65: the player keeps playing (hobbies, travel, shared decisions).
+  for (const id of all) {
+    const pl = s.players[id];
+    if (pl.work !== "retired" && ageAt(s, id) + y >= RETIRE) {
+      pl.pension = Math.max(1, Math.floor(salaryOf(pl.work, pl.level) / 2));
+      pl.memories.push({ p, t: working(pl) ? `Retired as ${jobTitle(pl)}` : "Retired" });
+      pl.work = "retired";
+      if (p < s.periods) add(`${n(id)} turns ${RETIRE} and retires: pension ${pl.pension}/yr. Still part of every shared decision.`, "good");
+    }
+  }
+  s.closeHist.push(s.closeness);
+  for (const id of all) s.players[id].stats.energy.push(s.players[id].energy);
 
-  if (p >= PERIODS.length) {
+  if (p >= s.periods) {
     s.phase = "over";
     for (const id of all) {
       const pl = s.players[id];
-      if (pl.job) pl.memories.push({ p, t: `Retired as ${CARD[pl.job].name.toLowerCase()}` });
       if (pl.hobby) pl.memories.push({ p, t: CARD[pl.hobby].name });
       pl.offer = null;
     }
     if (s.home) s.keepsakes.push({ p, t: `Retired in your ${CARD[s.home].name.toLowerCase()}` });
-    const score = s.stability + s.closeness;
-    const [title, text] =
-      score >= 45 ? ["A legendary life", "Decades of teamwork. People ask you for advice."]
-      : score >= 35 ? ["A beautiful life", "Solid, warm and full of stories."]
-      : score >= 25 ? ["A good life", "Ups and downs, but you made it together."]
-      : score >= 15 ? ["A bumpy road", "You made it to 65 - with a few scars."]
-      : ["Two separate lives", "Somewhere along the way you stopped being a team."];
-    s.final = { score, title, text };
-    s.report = { seq: (s.report?.seq ?? 0) + 1, title: `Period ${ROMAN[p - 1]} is over - you're 65!`, lines };
-    log(s, `Retired at 65. Final score: ${score}.`);
+    s.final = finalResults(s, all);
+    s.report = { seq: (s.report?.seq ?? 0) + 1, title: `${nextYear}: you're both retired!`, lines };
+    log(s, "Both of you are retired. The end of the game.");
     return;
   }
 
   s.period = p + 1;
   startPeriod(s, ctx, lines);
-  s.report = { seq: (s.report?.seq ?? 0) + 1, title: `Period ${ROMAN[p - 1]} is over`, lines };
+  s.report = { seq: (s.report?.seq ?? 0) + 1, title: `${yearStart(s, p)}-${nextYear} is over`, lines };
   lines.push({ p: s.period, t: `${s.event!.name}: ${s.event!.text}`, tone: s.event!.tone || undefined });
+}
+
+// --- Final results -------------------------------------------------------------
+
+const avg = (a: number[]) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0);
+
+/** How much of each vision category this player achieved, 0-100. */
+function fulfilment(s: State, pid: string): Record<Cat, number> {
+  const p = s.players[pid];
+  const avgClose = avg(s.closeHist);
+  const kids = s.kids.length;
+  return {
+    career: Math.min(100, p.bestLevel * 12 + (p.bestLevel - p.startLevel) * 12 + (p.stats.business ? 20 : 0)),
+    family: Math.min(100, (s.married ? 30 : 0) + (kids >= 1 ? 30 : 0) + (kids >= 2 ? 10 : 0) + Math.round(avgClose * 3)),
+    home: Math.min(100, (s.home ? 40 : 0) + (s.home && CARD[s.home].big ? 10 : 0) + (s.money >= 0 ? 20 : 0) + Math.round((clamp(s.money, 0, 50) / 50) * 30)),
+    travel: Math.min(100, Math.round((p.stats.travel + s.tripCount) * 12.5)),
+    growth: Math.min(100, Math.min(50, p.stats.skills * 10) + Math.min(30, p.stats.hobbies * 10) + Math.round(avg(p.stats.energy) * 2)),
+  };
+}
+
+function finalResults(s: State, all: string[]): Final {
+  const per = s.stability / Math.max(1, s.periods);
+  const [st, stx] =
+    per >= 4 ? ["Rock solid", "A safe home and steady finances for decades."]
+    : per >= 2.5 ? ["Secure", "You built a safe, steady life."]
+    : per >= 1.5 ? ["Steady enough", "Some wobbles, but the ground held."]
+    : per >= 0.5 ? ["Shaky", "Life often felt uncertain."]
+    : ["Fragile", "You never quite found firm ground."];
+  const pct = Math.round(avg(s.closeHist) * 10);
+  const [ct, ctx] =
+    pct >= 75 ? ["Inseparable", "Decades of teamwork and warmth."]
+    : pct >= 55 ? ["Close", "Solid, warm and full of shared stories."]
+    : pct >= 35 ? ["Ups and downs", "You made it together, with a few scars."]
+    : ["Two separate lives", "Somewhere along the way you stopped being a team."];
+  const visions: Final["visions"] = {};
+  for (const id of all) {
+    const got = fulfilment(s, id);
+    const v = s.players[id].vision;
+    const parts = CATS.filter((k) => v[k] > 0).map((k) => ({ cat: k, name: CAT_NAME[k], weight: v[k], got: got[k] }));
+    visions[id] = { pct: Math.round(parts.reduce((a, x) => a + (x.weight * x.got) / 100, 0)), parts };
+  }
+  return { stability: { points: s.stability, title: st, text: stx }, closeness: { pct, title: ct, text: ctx }, visions };
 }
 
 // --- Taking cards -------------------------------------------------------------
 
-function applyCard(s: State, k: Card, pid: string, ctx: Ctx, all: string[]) {
+function applyCard(s: State, k: Card, pid: string, ctx: Ctx, all: string[], text = "") {
   const n = nameFn(ctx);
   const p = s.players[pid];
   const shared = SHARED.includes(k.deck);
@@ -566,28 +807,63 @@ function applyCard(s: State, k: Card, pid: string, ctx: Ctx, all: string[]) {
   else energy(s, pid, -e + (k.gain ?? 0));
   if (k.closeness) close(s, k.closeness);
   if (k.stability) s.stability += k.stability;
-  if (k.level) p.level = Math.min(k.maxLevel ?? 3, p.level + k.level);
   if (k.once) s.done.push(k.id);
-  if (shared) s.sharedActivity = true;
 
   const who = n(pid);
   switch (k.deck) {
-    case "career":
-      if (p.job) p.memories.push({ p: s.period, t: `Worked as ${CARD[p.job].name.toLowerCase()}` });
-      p.job = k.id;
-      log(s, `${who} starts a new job: ${k.name} (${k.salary}/year).`);
+    case "career": {
+      const before = jobTitle(p);
+      if (k.id === "promote") {
+        setLevel(p, p.level + 1);
+        p.memories.push({ p: s.period, t: p.work === "business" ? `Business grows (${p.position.toLowerCase()})` : `Became ${jobTitle(p)}` });
+        log(s, `${who} moves up: ${jobTitle(p)} (${salaryOf(p.work, p.level)}/year).`, "good");
+      } else if (k.id === "newjob") {
+        p.work = "full";
+        log(s, `${who} finds a new job as ${jobTitle(p)}.`, "good");
+      } else if (k.id === "parttime") {
+        p.work = "part";
+        log(s, `${who} goes part-time.`);
+      } else if (k.id === "fulltime") {
+        p.work = "full";
+        log(s, `${who} goes back to full time.`);
+      } else if (k.id === "ownbiz") {
+        p.memories.push({ p: s.period, t: `Worked as ${before}` });
+        p.work = "business";
+        p.stats.business = true;
+        p.memories.push({ p: s.period, t: `Started a ${p.profession} business` });
+        log(s, `${who} starts their own business!`, "good");
+      } else if (k.id === "employee") {
+        p.work = "full";
+        p.memories.push({ p: s.period, t: "Closed the business" });
+        log(s, `${who} closes the business and takes a job again.`);
+      } else if (k.id === "switch") {
+        p.memories.push({ p: s.period, t: `Worked as ${before}` });
+        p.profession = text;
+        p.skills.craft = 0;
+        p.work = "full";
+        setLevel(p, Math.min(p.level, 1));
+        p.memories.push({ p: s.period, t: `Retrained as ${text}` });
+        log(s, `${who} changes profession: now ${jobTitle(p)}.`, "good");
+      }
       break;
-    case "learning":
+    }
+    case "learning": {
+      const br = k.id.slice(3) as Branch;
+      p.skills[br] += 1;
+      p.stats.skills += 1;
       p.memories.push({ p: s.period, t: k.name });
-      log(s, `${who}: ${k.name}. Career level ${p.level}.`);
+      log(s, `${who} learns: ${k.name} (${BRANCH_NAME[br]} ${p.skills[br]}).`);
       break;
+    }
     case "hobby":
       if (p.hobby) p.memories.push({ p: s.period, t: CARD[p.hobby].name });
       p.hobby = k.id;
+      p.stats.hobbies += 1;
       log(s, `${who} picks up a new hobby: ${k.name}.`);
       break;
     case "travel":
       p.memories.push({ p: s.period, t: k.name });
+      p.stats.travel += 1;
       log(s, `${who}: ${k.name}.`);
       break;
     case "home":
@@ -596,16 +872,14 @@ function applyCard(s: State, k: Card, pid: string, ctx: Ctx, all: string[]) {
       break;
     case "family":
       if (k.marry) s.married = true;
-      if (k.child) {
-        s.kids.push(s.period);
-        all.forEach((id) => (s.players[id].leave = 1));
-      }
+      if (k.child) addKid(s, all, yearStart(s, s.period) + Math.floor(ctx.random() * Math.min(3, yearsOf(s, s.period))));
       if (k.pet) s.pet = k.id;
-      if (k.marry || k.child || k.pet || k.once) s.keepsakes.push({ p: s.period, t: k.name });
+      if (k.marry || k.child || k.pet || k.once) s.keepsakes.push({ p: s.period, t: k.child ? `Baby born in ${s.kids[s.kids.length - 1]}` : k.name });
       log(s, `${k.name}!`, "good");
       break;
     case "trip":
       s.trips.push(k.id);
+      s.tripCount += 1;
       log(s, `Together: ${k.name}.`, "good");
       break;
     case "together":
@@ -616,15 +890,54 @@ function applyCard(s: State, k: Card, pid: string, ctx: Ctx, all: string[]) {
   }
 }
 
-// --- Rules --------------------------------------------------------------------
+// --- Setup ----------------------------------------------------------------------
+
+function cleanText(v: unknown, max: number): string {
+  return String(v ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
+}
+
+function setupProblem(st: Setup): string {
+  if (!st.profession) return "Enter your profession";
+  const total = CATS.reduce((a, k) => a + st.vision[k], 0);
+  if (total !== 100) return `Your life vision adds up to ${total}% - it must be 100%`;
+  return "";
+}
 
 function beginGame(s: State, ctx: Ctx) {
-  for (const id of ids(ctx)) s.players[id] = newPlayer();
-  s.phase = "jobs";
-  for (const id of ids(ctx)) {
-    const pool = CARDS.filter((k) => k.deck === "career" && k.req === 0 && k.from <= 1);
-    s.players[id].jobChoices = ctx.shuffle(pool).slice(0, 3).map((k) => k.id);
+  const all = ids(ctx);
+  for (const id of all) {
+    const st = s.setup[id];
+    const level = Math.min(st.level, maxStartLevel(st.age));
+    s.players[id] = {
+      startAge: st.age, profession: st.profession, position: st.position || LEVELS[level], ambition: st.ambition,
+      vision: { ...st.vision }, energy: 7, level, bestLevel: level, startLevel: level, skills: startSkills(level), work: "full", pension: 0,
+      time: TIME, hobby: null, memories: [], offer: null, drawn: [], ready: false, leave: 0,
+      stats: { travel: 0, hobbies: 0, skills: 0, business: false, energy: [] },
+    };
   }
+  const youngest = Math.min(...all.map((id) => s.setup[id].age));
+  s.totalYears = RETIRE - youngest;
+  s.periods = Math.max(1, Math.round(s.totalYears / PERIOD_YEARS));
+  // Savings to start with: a little more for older starters.
+  s.money = 5 + all.reduce((a, id) => a + Math.floor((s.setup[id].age - MIN_AGE) / 2), 0);
+  s.phase = "play";
+  s.period = 1;
+  const n = nameFn(ctx);
+  for (const id of all) {
+    const p = s.players[id];
+    log(s, `${n(id)} (${p.startAge}, born ${s.startYear - p.startAge}) starts as ${jobTitle(p)}.`);
+  }
+  const lines: Note[] = [];
+  startPeriod(s, ctx, lines);
+  s.report = { seq: 1, title: `${s.startYear}: your life together begins`, lines: [
+    ...lines,
+    { p: 1, t: `${s.event!.name}: ${s.event!.text}`, tone: s.event!.tone || undefined },
+  ] };
+}
+
+/** Rooms saved by the previous version of this game (no setup step) start over in the lobby. */
+function upgrade(s: State): State {
+  return s.setup ? s : fresh();
 }
 
 export const lifeTogether: GameRules<State> = {
@@ -639,7 +952,7 @@ export const lifeTogether: GameRules<State> = {
   },
 
   action(state, playerId, action, ctx) {
-    const s: State = JSON.parse(JSON.stringify(state));
+    const s: State = JSON.parse(JSON.stringify(upgrade(state)));
     const all = ids(ctx);
     const n = nameFn(ctx);
     const type = action?.type;
@@ -649,45 +962,81 @@ export const lifeTogether: GameRules<State> = {
       if (type === "start" && s.phase !== "lobby") throw new RuleError("Already started");
       if (type === "restart" && s.phase !== "over") throw new RuleError("The game isn't over yet");
       const next = fresh();
-      next.eventDeck = [];
-      beginGame(next, ctx);
+      next.phase = "setup";
+      next.startYear = s.startYear;
+      // A new life keeps what you entered last time (not ready yet).
+      for (const id of all) next.setup[id] = { ...(s.setup[id] ?? newSetup()), ready: false };
       return next;
     }
 
     if (s.phase === "lobby") throw new RuleError("The game hasn't started yet");
     if (s.phase === "over") throw new RuleError("The game is over");
+
+    if (s.phase === "setup") {
+      const st = s.setup[playerId];
+      if (!st) throw new RuleError("You're not in this game");
+      switch (type) {
+        case "year": {
+          const y = Math.round(Number(action.year));
+          if (!Number.isFinite(y) || y < 1950 || y > 2100) throw new RuleError("Pick a year between 1950 and 2100");
+          s.startYear = y;
+          return s;
+        }
+        case "setup": {
+          if (st.ready) throw new RuleError("Tap Change first");
+          if (action.age !== undefined) {
+            const a = Math.round(Number(action.age));
+            if (!Number.isFinite(a) || a < MIN_AGE || a > MAX_AGE) throw new RuleError(`Starting age is ${MIN_AGE} to ${MAX_AGE}`);
+            st.age = a;
+            st.level = Math.min(st.level, maxStartLevel(a));
+          }
+          if (action.level !== undefined) {
+            const l = Math.round(Number(action.level));
+            if (!Number.isFinite(l) || l < 0 || l > TOP) throw new RuleError("Unknown level");
+            if (l > maxStartLevel(st.age)) throw new RuleError(`At ${st.age} you can start at most as ${LEVELS[maxStartLevel(st.age)].toLowerCase()}`);
+            st.level = l;
+          }
+          if (action.profession !== undefined) st.profession = cleanText(action.profession, 32);
+          if (action.position !== undefined) st.position = cleanText(action.position, 32);
+          if (action.ambition !== undefined) st.ambition = cleanText(action.ambition, 80);
+          if (action.cat !== undefined) {
+            const cat = action.cat as Cat;
+            if (!CATS.includes(cat)) throw new RuleError("Unknown category");
+            const d = Math.sign(Number(action.delta)) * VISION_STEP;
+            const total = CATS.reduce((a, k) => a + st.vision[k], 0);
+            if (d > 0 && total + d > 100) throw new RuleError("All 100% is handed out - take some from another category first");
+            st.vision[cat] = clamp(st.vision[cat] + d, 0, 100);
+          }
+          return s;
+        }
+        case "setupReady": {
+          if (!action.on) {
+            st.ready = false;
+            return s;
+          }
+          const why = setupProblem(st);
+          if (why) throw new RuleError(why);
+          st.ready = true;
+          if (all.every((id) => s.setup[id]?.ready)) beginGame(s, ctx);
+          return s;
+        }
+      }
+      throw new RuleError("Not now");
+    }
+
     const me = s.players[playerId];
     if (!me) throw new RuleError("You're not in this game");
 
     switch (type) {
-      case "pickJob": {
-        if (s.phase !== "jobs") throw new RuleError("Not now");
-        if (!me.jobChoices.includes(action.card)) throw new RuleError("Pick one of your offered jobs");
-        me.job = action.card;
-        me.jobChoices = [];
-        log(s, `${n(playerId)} starts out as ${CARD[action.card].name.toLowerCase()}.`);
-        if (all.every((id) => s.players[id].job)) {
-          s.phase = "play";
-          s.period = 1;
-          const lines: Note[] = [];
-          startPeriod(s, ctx, lines);
-          s.report = { seq: 1, title: "Your life together begins", lines: [
-            ...lines,
-            { p: 1, t: `${s.event!.name}: ${s.event!.text}`, tone: s.event!.tone || undefined },
-          ] };
-        }
-        return s;
-      }
-
       case "draw": {
-        if (s.phase !== "play") throw new RuleError("Not now");
         if (me.ready) throw new RuleError("You've ended this period - tap Not yet first");
         const deck = action.deck as Deck;
         if (PERSONAL.includes(deck)) {
           if (me.offer) throw new RuleError("Decide on your open cards first");
           if (me.drawn.includes(deck)) throw new RuleError("You've already drawn from this deck this period");
           if (me.time <= 0) throw new RuleError("No personal time left this period");
-          const cards = draw(s, deck, playerId, ctx);
+          if (deck === "career" && me.work === "retired") throw new RuleError("You're retired - enjoy it!");
+          const cards = draw(s, deck, playerId, ctx, all);
           if (cards.length === 0) throw new RuleError("Nothing on offer here right now");
           me.drawn.push(deck);
           me.offer = { deck, cards };
@@ -695,9 +1044,9 @@ export const lifeTogether: GameRules<State> = {
         }
         if (SHARED.includes(deck)) {
           if (s.sharedOffer) throw new RuleError("Decide on the open shared cards first");
-          if (s.sharedDrawn.includes(deck)) throw new RuleError("You've already drawn from this deck this period");
+          if (s.sharedDrawn.filter((d) => d === deck).length >= SHARED_DRAWS) throw new RuleError(`You've opened this deck ${SHARED_DRAWS} times this period`);
           if (s.sharedTime <= 0) throw new RuleError("No shared time left this period");
-          const cards = draw(s, deck, playerId, ctx);
+          const cards = draw(s, deck, playerId, ctx, all);
           if (cards.length === 0) throw new RuleError("Nothing on offer here right now");
           s.sharedDrawn.push(deck);
           s.sharedOffer = { deck, by: playerId, cards, proposed: null, proposedBy: null };
@@ -709,11 +1058,17 @@ export const lifeTogether: GameRules<State> = {
       case "take": {
         if (!me.offer) throw new RuleError("No open cards");
         if (!me.offer.cards.includes(action.card)) throw new RuleError("That card isn't on offer");
-        const k = CARD[action.card];
+        const k = cardOf(s, action.card, playerId);
+        if (!k) throw new RuleError("That card isn't available any more");
         const why = blocker(s, k, playerId, all);
         if (why) throw new RuleError(why);
+        let text = "";
+        if (k.id === "switch") {
+          text = cleanText(action.text, 32);
+          if (!text) throw new RuleError("Enter your new profession");
+        }
         me.offer = null;
-        applyCard(s, k, playerId, ctx, all);
+        applyCard(s, k, playerId, ctx, all, text);
         return s;
       }
 
@@ -752,9 +1107,12 @@ export const lifeTogether: GameRules<State> = {
           s.sharedOffer = null;
           applyCard(s, k, o.proposedBy!, ctx, all);
         } else {
-          s.sharedOffer = null;
-          s.stability -= 1;
-          log(s, `${n(playerId)} says no to ${k.name.toLowerCase()}. Not agreeing costs 1 stability.`, "bad");
+          // Saying no is allowed and costs nothing; the other cards stay open.
+          o.cards = o.cards.filter((c) => c !== o.proposed);
+          log(s, `${n(playerId)} would rather not do ${k.name.toLowerCase()}.`);
+          o.proposed = null;
+          o.proposedBy = null;
+          if (o.cards.length === 0) s.sharedOffer = null;
         }
         return s;
       }
@@ -764,13 +1122,10 @@ export const lifeTogether: GameRules<State> = {
         if (!o) throw new RuleError("No open shared cards");
         if (o.proposed) throw new RuleError("Answer the proposal first");
         s.sharedOffer = null;
-        s.stability -= 1;
-        log(s, `You give up on the ${o.deck === "together" ? "shared hobby" : o.deck} cards: -1 stability.`, "bad");
         return s;
       }
 
       case "ready": {
-        if (s.phase !== "play") throw new RuleError("Not now");
         if (!action.on) {
           me.ready = false;
           return s;
@@ -788,43 +1143,73 @@ export const lifeTogether: GameRules<State> = {
   },
 
   view(state, playerId, ctx) {
-    const s = state;
+    const s = upgrade(state);
     const all = ids(ctx);
     const partner = all.find((id) => id !== playerId) ?? "";
-    const cardView = (id: string, pid: string, free = false) => {
-      const k = CARD[id];
-      const why = s.phase === "play" || s.phase === "jobs" ? (s.phase === "jobs" ? "" : blocker(s, k, pid, all)) : "";
+    const over = s.phase === "over";
+    const cardView = (id: string, pid: string) => {
+      const k = cardOf(s, id, pid);
+      if (!k) return { id, deck: "career", name: "(gone)", time: 0, money: 0, listMoney: 0, energy: 0, fx: [], note: "", ok: false, why: "Not available any more" };
+      const why = s.phase === "play" ? blocker(s, k, pid, all) : "";
       return {
-        id: k.id, deck: k.deck, name: k.name, time: free ? 0 : k.time, once: !!k.once,
-        money: price(s, k), listMoney: k.money ?? 0, energy: free ? 0 : k.energy ?? 0,
-        salary: k.salary ?? null, stress: k.stress ?? null, req: k.req ?? null,
+        id: k.id, deck: k.deck, name: k.name, time: k.time, once: !!k.once,
+        money: price(s, k), listMoney: k.money ?? 0, energy: k.energy ?? 0,
+        salary: k.salary ?? null, sub: k.sub ?? "",
         fx: effects(k), note: k.note ?? (k.deck === "home" && k.id !== "renovate" && s.home ? `Old home sells for ${homeResale(s)}` : ""),
         ok: why === "", why,
       };
     };
     const short = (id: string | null) => (id ? cardView(id, playerId) : null);
+
+    if (s.phase === "lobby" || s.phase === "setup") {
+      const setups: Record<string, unknown> = {};
+      for (const id of all) {
+        const st = s.setup[id];
+        if (!st) continue;
+        // The partner's vision is secret; everything else on the setup is open.
+        setups[id] = id === playerId
+          ? { ...st, total: CATS.reduce((a, k) => a + st.vision[k], 0), maxLevel: maxStartLevel(st.age), problem: setupProblem(st) }
+          : { age: st.age, profession: st.profession, position: st.position, level: st.level, ready: st.ready };
+      }
+      return {
+        phase: s.phase, me: playerId, partner, startYear: s.startYear, setups,
+        levels: LEVELS, cats: CATS.map((k) => ({ id: k, name: CAT_NAME[k] })), step: VISION_STEP,
+        minAge: MIN_AGE, maxAge: MAX_AGE,
+      };
+    }
+
     const players: Record<string, unknown> = {};
     for (const id of all) {
       const p = s.players[id];
       if (!p) continue;
+      const a = ageAt(s, id);
       players[id] = {
-        energy: p.energy, level: p.level, time: p.time, ready: p.ready, drawn: p.drawn, leave: p.leave,
-        job: p.job ? cardView(p.job, id) : null,
+        energy: p.energy, level: p.level, levelName: LEVELS[p.level], time: p.time, ready: p.ready, drawn: p.drawn, leave: p.leave,
+        age: a, ageEnd: a + yearsOf(s, s.period), born: s.startYear - p.startAge,
+        profession: p.profession, position: p.position, title: jobTitle(p), ambition: p.ambition,
+        work: p.work, salary: salaryOf(p.work, p.level), pension: p.pension, skills: p.skills,
         hobby: p.hobby ? cardView(p.hobby, id) : null,
         offer: p.offer ? { deck: p.offer.deck, cards: p.offer.cards.map((c) => cardView(c, id)) } : null,
         memories: p.memories,
-        pickedJob: s.phase === "jobs" ? p.jobChoices.length === 0 : true,
+        vision: id === playerId || over ? CATS.filter((k) => p.vision[k] > 0).map((k) => ({ id: k, name: CAT_NAME[k], weight: p.vision[k] })) : null,
       };
     }
+    const timeline = [];
+    for (let p = 1; p <= s.periods; p++) {
+      timeline.push({ p, from: yearStart(s, p), to: yearStart(s, p) + yearsOf(s, p),
+        ages: Object.fromEntries(all.filter((id) => s.players[id]).map((id) => [id, ageAt(s, id, p)])) });
+    }
     const o = s.sharedOffer;
-    const [a, b] = PERIODS[s.period - 1];
+    const y0 = yearStart(s, s.period);
     return {
       phase: s.phase,
       period: s.period,
-      roman: ROMAN[s.period - 1],
-      periods: PERIODS.length,
-      ages: [a, b],
-      years: years(s.period),
+      periods: s.periods,
+      stage: stage(s),
+      years: yearsOf(s, s.period),
+      yearFrom: y0,
+      yearTo: y0 + yearsOf(s, s.period),
+      timeline,
       me: playerId,
       partner,
       money: s.money,
@@ -832,11 +1217,14 @@ export const lifeTogether: GameRules<State> = {
       closeness: s.closeness,
       sharedTime: s.sharedTime,
       timePerPool: TIME,
+      sharedPerPeriod: SHARED_TIME,
+      sharedDraws: SHARED_DRAWS,
       home: short(s.home),
       together: short(s.together),
       pet: short(s.pet),
       kids: activeKids(s),
       grownKids: grownKids(s),
+      kidAges: s.kids.map((b) => kidAge(s, b)),
       married: s.married,
       trips: s.trips.map((t) => CARD[t].name),
       keepsakes: s.keepsakes,
@@ -847,11 +1235,10 @@ export const lifeTogether: GameRules<State> = {
       report: s.report,
       log: s.log.slice(-30),
       players,
-      // Decks with nothing to offer right now (e.g. learning at the top level).
+      // Decks with nothing to offer right now (e.g. all skills learned).
       emptyDecks: s.phase === "play" && s.players[playerId]
-        ? [...PERSONAL, ...SHARED].filter((d) => !CARDS.some((k) => k.deck === d && eligible(s, k, playerId)))
+        ? [...PERSONAL, ...SHARED].filter((d) => pool(s, d, playerId, all).length === 0)
         : [],
-      jobChoices: s.phase === "jobs" && s.players[playerId] ? s.players[playerId].jobChoices.map((c) => cardView(c, playerId, true)) : [],
       final: s.final,
     };
   },
@@ -862,7 +1249,7 @@ function effects(k: Card): { k: string; v: number; per?: boolean }[] {
   const fx: { k: string; v: number; per?: boolean }[] = [];
   if (k.salary !== undefined) fx.push({ k: "salary", v: k.salary });
   if (k.stress) fx.push({ k: "energy", v: -k.stress, per: true });
-  if (k.level) fx.push({ k: "level", v: k.level });
+  if (k.skill) fx.push({ k: "skill", v: 1 });
   if (k.gain) fx.push({ k: "energy", v: k.gain });
   if (k.closeness) fx.push({ k: "closeness", v: k.closeness });
   if (k.stability) fx.push({ k: "stability", v: k.stability });
