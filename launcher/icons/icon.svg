@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Full-bleed background so the icon also works as a "maskable" icon:
+       everything important stays inside the middle 60%. -->
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="40%" r="75%">
+      <stop offset="0" stop-color="#2a2143"/><stop offset="1" stop-color="#0f0d17"/>
+    </radialGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#bg)"/>
+  <!-- A 2x2 grid of game tiles, like the launcher -->
+  <g transform="translate(256 256) scale(1.4) translate(-256 -256)">
+  <rect x="160" y="160" width="88" height="88" rx="20" fill="#ff4f7b"/>
+  <rect x="264" y="160" width="88" height="88" rx="20" fill="#33d6ff"/>
+  <rect x="160" y="264" width="88" height="88" rx="20" fill="#ffc83d"/>
+  <rect x="264" y="264" width="88" height="88" rx="20" fill="#9b6bff"/>
+  <!-- tiny marks on the tiles -->
+  <g stroke="#fff" stroke-width="10" stroke-linecap="round" fill="none" opacity=".95">
+    <path d="M187 187 L221 221 M221 187 L187 221"/>
+    <circle cx="308" cy="204" r="18"/>
+    <path d="M296 290 L296 326 L326 308 Z" fill="#fff" stroke-linejoin="round"/>
+  </g>
+  <circle cx="204" cy="308" r="12" fill="#fff"/>
+  </g>
+</svg>

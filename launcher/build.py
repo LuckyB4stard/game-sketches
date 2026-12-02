@@ -9,8 +9,9 @@ Run after the games are exported. It reads, per game folder in games/:
   - launcher/games/<name>.svg/.png/.jpg/.webp -> optional cover image
   - git history              -> "recently updated" date
   - site/.hashes + site/<name>/ -> build status (ok / stale / failed)
-and writes site/index.html (copied from launcher/index.html), site/games.json
-and site/covers/. It also version-stamps every successfully built game (see
+and writes site/index.html (copied from launcher/index.html), site/games.json,
+site/covers/, and the installable-app files (manifest.webmanifest, sw.js,
+icons/). It also version-stamps every successfully built game (see
 stamp.py): versioned data file name, version.json and a "new version" banner.
 """
 
@@ -107,6 +108,11 @@ def main() -> None:
 
     (site / "games.json").write_text(json.dumps({"games": games}, indent=1), encoding="utf-8")
     shutil.copy(LAUNCHER / "index.html", site / "index.html")
+    # Installable app (PWA): manifest, service worker, icons.
+    shutil.copy(LAUNCHER / "manifest.webmanifest", site / "manifest.webmanifest")
+    shutil.copy(LAUNCHER / "sw.js", site / "sw.js")
+    shutil.rmtree(site / "icons", ignore_errors=True)
+    shutil.copytree(LAUNCHER / "icons", site / "icons")
     print(f"Launcher: {len(games)} games")
 
 

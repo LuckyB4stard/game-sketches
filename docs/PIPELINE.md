@@ -62,6 +62,13 @@ A change is playable about 3 minutes after Claude pushes.
   The launcher links to `<game>/?v=<version>` and shows the version on the
   card. Reused games already carry their stamp; stamping is skipped when
   the version matches.
+- **Installable app (PWA)**: build.py also copies `launcher/manifest.webmanifest`,
+  `launcher/sw.js` and `launcher/icons/` to the site root, so Chrome can
+  install the site as the "Sketches" app (scope: the whole site, so games
+  open inside the app). The service worker caches nothing on purpose (it
+  would undo the version stamping); it only shows an offline page when a
+  page load fails. Icons are PNGs rendered from `launcher/icons/icon.svg`
+  (the 512 one doubles as the maskable icon; keep content in the middle 60%).
 - **Shared engine**: the engine files (`index.wasm` ~38 MB, `index.js`, two
   audio worklets) are identical for every game built with the same Godot
   version. `.github/scripts/share_engine.sh` moves them to
