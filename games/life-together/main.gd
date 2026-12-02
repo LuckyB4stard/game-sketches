@@ -28,6 +28,7 @@ var _help_open := false
 var _shared_hidden := ""       # key of a shared offer the player tucked away
 var _confirm_end := false
 var _status_text := ""
+var _scroll_phase := ""         # phase the remembered scroll position belongs to
 
 var _last_stats := {}         # stat -> value at the previous render, for "+3" pops
 var _overlay_kind := ""       # which sheet is open (for the open animation)
@@ -326,8 +327,17 @@ func _show_screen() -> void:
 func _render() -> void:
 	if not _screen.visible:
 		return
+	# The screen is rebuilt on every update: remember how far it was scrolled.
+	var phase := str(view.get("phase", ""))
+	var keep := -1
+	var old_scroll := _first_scroll(_screen)
+	if old_scroll != null and phase == _scroll_phase:
+		keep = old_scroll.scroll_vertical
+	_scroll_phase = phase
 	for c in _screen.get_children():
 		c.queue_free()
+	if keep > 0:
+		_restore_scroll.call_deferred(keep)
 	if view.is_empty():
 		_screen.add_child(_center_message(_status_text if _status_text != "" else "Connecting..."))
 		_render_overlay()
@@ -342,6 +352,39 @@ func _render() -> void:
 		"over":
 			_screen.add_child(_build_final())
 	_render_overlay()
+
+
+## The main scroll list of the current screen (not inside overlays).
+func _first_scroll(node: Node) -> ScrollContainer:
+	for c in node.get_children():
+		if c.is_queued_for_deletion():
+			continue
+		if c is ScrollContainer:
+			return c
+		var inner := _first_scroll(c)
+		if inner != null:
+			return inner
+	return null
+
+
+## Puts the new scroll list back where the old one was. The list only knows its
+## height after layout, so this re-applies it whenever the scrollbar's range
+## changes during the next couple of frames (before anything is drawn wrong).
+func _restore_scroll(value: int) -> void:
+	var sc := _first_scroll(_screen)
+	if sc == null:
+		return
+	var bar := sc.get_v_scroll_bar()
+	var apply := func() -> void:
+		if is_instance_valid(sc):
+			sc.scroll_vertical = value
+	bar.changed.connect(apply)
+	apply.call()
+	for i in 3:
+		await get_tree().process_frame
+	if is_instance_valid(bar) and bar.changed.is_connected(apply):
+		bar.changed.disconnect(apply)
+	apply.call()
 
 
 func _center_message(text: String) -> Control:
