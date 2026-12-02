@@ -10,7 +10,8 @@ Run after the games are exported. It reads, per game folder in games/:
   - git history              -> "recently updated" date
   - site/.hashes + site/<name>/ -> build status (ok / stale / failed)
 and writes site/index.html (copied from launcher/index.html), site/games.json
-and site/covers/.
+and site/covers/. It also version-stamps every successfully built game (see
+stamp.py): versioned data file name, version.json and a "new version" banner.
 """
 
 import json
@@ -19,6 +20,8 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+from stamp import read_version, stamp
 
 ROOT = Path(__file__).resolve().parent.parent
 LAUNCHER = ROOT / "launcher"
@@ -46,10 +49,13 @@ def main() -> None:
     site = Path(sys.argv[1] if len(sys.argv) > 1 else "site").resolve()
     site.mkdir(parents=True, exist_ok=True)
 
-    built_ok = set()
+    built_ok = {}  # game name -> git tree hash of its last good build
     hashes = site / ".hashes"
     if hashes.exists():
-        built_ok = {line.split()[0] for line in hashes.read_text().splitlines() if line.strip()}
+        for line in hashes.read_text().splitlines():
+            parts = line.split()
+            if len(parts) >= 2:
+                built_ok[parts[0]] = parts[1]
 
     covers = site / "covers"
     shutil.rmtree(covers, ignore_errors=True)
@@ -78,12 +84,15 @@ def main() -> None:
 
         # The build step records a game in .hashes only when it built (or was
         # reused) successfully. A folder without a hash is the previous version.
+        version = None
         if not (site / name).is_dir():
             status = "failed"
         elif name in built_ok:
             status = "ok"
+            version = stamp(site / name, built_ok[name])["version"]
         else:
-            status = "stale"
+            status = "stale"  # previous build, keeps the version it was stamped with
+            version = (read_version(site / name) or {}).get("version")
 
         games.append({
             "id": name,
@@ -93,6 +102,7 @@ def main() -> None:
             "cover": cover,
             "updated": last_change(folder),
             "status": status,
+            "version": version,
         })
 
     (site / "games.json").write_text(json.dumps({"games": games}, indent=1), encoding="utf-8")

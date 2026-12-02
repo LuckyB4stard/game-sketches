@@ -51,6 +51,17 @@ A change is playable about 3 minutes after Claude pushes.
   fetches games.json and handles search and sorting (name / recently
   updated) in the browser. The `items` variable in the build loop is no
   longer used.
+- **Versions** (`launcher/stamp.py`, run by build.py): Pages lets browsers
+  cache files for 10 minutes, so each successfully built game is stamped
+  with a version (first 7 characters of its folder's git tree hash). Its
+  data file is renamed to `index-<version>.pck` (`mainPack` and `fileSizes`
+  in index.html updated), `version.json` is written, and a small script in
+  index.html re-checks `version.json` without the cache (on load, when the
+  tab comes back into view, every minute) and shows a "New version - tap to
+  reload" banner that reloads with `?v=<new>`, keeping other parameters.
+  The launcher links to `<game>/?v=<version>` and shows the version on the
+  card. Reused games already carry their stamp; stamping is skipped when
+  the version matches.
 - **Shared engine**: the engine files (`index.wasm` ~38 MB, `index.js`, two
   audio worklets) are identical for every game built with the same Godot
   version. `.github/scripts/share_engine.sh` moves them to

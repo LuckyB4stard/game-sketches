@@ -15,7 +15,8 @@ the repo, gotchas, past decisions). Keep it up to date when you change those.
 - `server/` – room server for multiplayer games (see below).
 - `lib/multiplayer/room_client.gd` – Godot client for that server.
 - `launcher/` – the site's home page (game grid with search and sorting).
-  Built by `launcher/build.py`, which the web workflow runs.
+  Built by `launcher/build.py`, which the web workflow runs. It also
+  version-stamps each game (`launcher/stamp.py`: `?v=` links, new-version banner).
 
 ## Rules
 - Godot 4.7, GDScript, Godot 4 syntax only (CharacterBody2D, @export,

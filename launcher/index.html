@@ -265,13 +265,16 @@
       const tags = g.tags.map((t) => `<span class="tag">${highlight(t, terms)}</span>`).join("");
       const upd = timeAgo(g.updated);
       const tag = playable ? "a" : "div";
-      const href = playable ? ` href="${esc(encodeURIComponent(g.id))}/"` : "";
+      // ?v=<version> gives each build its own address, so the phone can't show a cached old one.
+      const ver = g.version ? `?v=${encodeURIComponent(g.version)}` : "";
+      const href = playable ? ` href="${esc(encodeURIComponent(g.id))}/${esc(ver)}"` : "";
+      const info = [upd && `Updated ${upd}`, g.version && `v ${g.version}`].filter(Boolean).join(" &middot; ");
       return `<${tag} class="card${playable ? "" : " disabled"}"${href}>
         <div class="thumb">${thumb}${badge}</div>
         <div class="info">
           <div class="title">${highlight(g.title, terms)}</div>
           ${g.description ? `<div class="desc">${highlight(g.description, terms)}</div>` : ""}
-          <div class="meta">${tags}${upd ? `<span class="updated">Updated ${upd}</span>` : ""}</div>
+          <div class="meta">${tags}${info ? `<span class="updated">${info}</span>` : ""}</div>
         </div>
       </${tag}>`;
     }).join("");
@@ -290,6 +293,7 @@
         id: String(g.id), title: String(g.title || g.id), description: String(g.description || ""),
         tags: Array.isArray(g.tags) ? g.tags.map(String) : [], cover: g.cover || null,
         updated: Number(g.updated) || 0, status: g.status || "ok",
+        version: g.version ? String(g.version) : "",
       }));
       render();
     })
