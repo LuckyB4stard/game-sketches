@@ -173,9 +173,9 @@ func _draw() -> void:
 
 	if hint_time > 0.0:
 		var a := clampf(hint_time, 0.0, 1.0)
-		_text(Vector2(0, s.y * 0.42), "Hold GAS, steer, then tap CLUTCH (while on gas) to kick the rear out.",
+		_text(Vector2(0, s.y * 0.42), "Hold GAS, steer, tap CLUTCH (while on gas) to kick the rear out.",
 				26, s.x, Color(1, 1, 1, a))
-		_text(Vector2(0, s.y * 0.42 + 36), "Let go of the arrows to counter-steer.  Brake at a stop = reverse.",
+		_text(Vector2(0, s.y * 0.42 + 36), "In a drift the arrows rotate the car; GAS / BRAKE only change speed.",
 				26, s.x, Color(1, 1, 1, a))
 
 

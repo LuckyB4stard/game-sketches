@@ -50,6 +50,18 @@ const WHEEL_MASS := 50.0       # rolling inertia of the rear wheels, as a mass
 const RPM_PER_RAD := 9.5493    # rad/s -> rpm
 const PAINT := Color(0.95, 0.5, 0.08)
 
+# Drift mode: once the car is sliding, the arrows rotate it and gas/brake
+# only change its speed (the car works the throttle for you).
+const DRIFT_ENTER_ANGLE := 0.2   # rad (~11 deg) of slide that starts drift mode
+const DRIFT_ENTER_SPEED := 6.0   # m/s
+const DRIFT_EXIT_ANGLE := 0.07   # below this (and no arrow held) it grips again
+const DRIFT_EXIT_SPEED := 4.0
+const DRIFT_ROTATE := 1.2        # rad/s the arrows turn the nose
+const DRIFT_MAX_ANGLE := 1.25    # rad (~72 deg)
+const DRIFT_TURN_G := 1.15       # how hard the path bends at a big angle (in g)
+const DRIFT_SCRUB := 0.35        # speed lost to sliding sideways (in g at 90 deg)
+const DRIFT_BRAKE := 6.0         # m/s^2
+
 # ---------------- inputs (set every frame) ----------------
 var gas := 0.0
 var brake := 0.0
@@ -74,6 +86,10 @@ var accel_y := 0.0
 var limiter := false
 var rear_slip := 0.0           # m/s, for tyre marks and smoke
 var front_slip := 0.0
+var drifting := false
+var beta := 0.0                # drift mode: nose angle from travel (+ = right)
+var _beta_carry := 0.0         # rotation still going when drift mode started
+var _calm := 0.0
 var _clutch_was_in := false
 var _rev_timer := 0.0
 
@@ -100,6 +116,8 @@ func place(p: Vector2, h: float) -> void:
 	gear = 1
 	reversing = false
 	slide = 0.0
+	drifting = false
+	beta = 0.0
 	_update_transform()
 
 
@@ -120,12 +138,17 @@ func drift_angle() -> float:
 
 func simulate(delta: float) -> void:
 	_update_modes(delta)
-	_update_steer(delta)
-	var steps := maxi(1, ceili(delta / 0.0021))
-	var dt := delta / steps
 	limiter = false
-	for i in steps:
-		_step(dt)
+	if drifting:
+		_drift_step(delta)
+	else:
+		_update_steer(delta)
+		var path_before := atan2(vel.y, vel.x)
+		var steps := maxi(1, ceili(delta / 0.0021))
+		var dt := delta / steps
+		for i in steps:
+			_step(dt)
+		_maybe_start_drift(wrapf(atan2(vel.y, vel.x) - path_before, -PI, PI) / delta)
 	_update_transform()
 	_update_visuals(delta)
 
@@ -321,6 +344,86 @@ func _engine_torque(r: float, throttle: float) -> float:
 	var full := PEAK_TORQUE * (0.62 + 0.38 * sin(x * PI))
 	var engine_brake := 18.0 + r * 0.0035
 	return full * throttle - engine_brake * (1.0 - throttle)
+
+
+# ------------------------------------------------------------------ drift mode
+
+func _maybe_start_drift(path_rate: float) -> void:
+	var speed := vel.length()
+	if reversing or speed < DRIFT_ENTER_SPEED or vel.dot(forward()) <= 0.0 or slide < 0.6:
+		return
+	var ang := -drift_angle()
+	if absf(ang) < DRIFT_ENTER_ANGLE:
+		return
+	drifting = true
+	beta = clampf(ang, -DRIFT_MAX_ANGLE, DRIFT_MAX_ANGLE)
+	# keep some of the swing the car already had, so the entry feels natural
+	_beta_carry = clampf(yaw_rate - path_rate, -1.5, 1.5)
+	_calm = 0.0
+
+
+func _drift_step(dt: float) -> void:
+	var speed := vel.length()
+	var path := atan2(vel.y, vel.x)
+	var grip := 1.0 if on_road else GRASS_GRIP
+
+	# Rotation: only the arrows. Nothing held = the angle stays where it is.
+	_beta_carry *= exp(-4.0 * dt)
+	beta = clampf(beta + (steer_input * DRIFT_ROTATE + _beta_carry) * dt, -DRIFT_MAX_ANGLE, DRIFT_MAX_ANGLE)
+
+	# The path bends toward where the nose points: more angle = tighter line.
+	var lat_g := DRIFT_TURN_G * grip * sin(minf(absf(beta) * 1.6, PI / 2.0))
+	var path_rate := signf(beta) * lat_g * G / maxf(speed, 5.0)
+	path += path_rate * dt
+
+	# Speed: gas pushes, brake slows, sliding sideways scrubs speed.
+	var to_rpm := _ratio(gear) / WHEEL_R * RPM_PER_RAD
+	var road_rpm := clampf(speed * to_rpm, IDLE_RPM, LIMIT_RPM)
+	var push := 0.0
+	if not clutch and shift_timer <= 0.0:
+		var drive := maxf(_engine_torque(maxf(road_rpm, 4500.0), 1.0), 0.0) * _ratio(gear) / WHEEL_R
+		push = gas * minf(drive, MU_REAR * G * MASS * 0.6) / MASS * cos(beta)
+	var acc := push - brake * DRIFT_BRAKE - G * DRIFT_SCRUB * grip * absf(sin(beta))
+	acc -= (speed * speed * AIR_DRAG + speed * (ROAD_DRAG if on_road else GRASS_DRAG)) / MASS
+	speed = maxf(0.0, speed + acc * dt)
+	vel = Vector2(cos(path), sin(path)) * speed
+	var new_heading := wrapf(path + beta, -PI, PI)
+	yaw_rate = wrapf(new_heading - heading, -PI, PI) / dt
+	heading = new_heading
+	pos += vel * dt
+	var k := 1.0 - exp(-dt * 8.0)
+	accel_x = lerpf(accel_x, acc, k)
+	accel_y = lerpf(accel_y, path_rate * speed, k)
+
+	# Engine and wheels, for the rev bar, smoke and tyre marks.
+	var vx := speed * cos(beta)
+	var target_rpm := road_rpm
+	if clutch:
+		target_rpm = LIMIT_RPM if gas > 0.0 else IDLE_RPM
+	elif gas > 0.0:
+		target_rpm = maxf(road_rpm, 6900.0)
+	rpm = move_toward(rpm, target_rpm, 9000.0 * dt)
+	limiter = rpm >= LIMIT_RPM - 60.0
+	wheel_v = rpm / to_rpm if gas > 0.0 and not clutch else vx
+	rear_slip = Vector2(wheel_v - vx, speed * sin(beta)).length()
+	front_slip = 0.0
+	slide = 1.0
+	_clutch_was_in = clutch
+
+	# Front wheels point along the path (counter-steer), arrows add a bit.
+	var steer_target := clampf(-beta + steer_input * 0.25, -MAX_STEER, MAX_STEER)
+	steer = move_toward(steer, steer_target, STEER_RATE * 1.5 * dt)
+
+	# Back to normal grip once straight again, or too slow.
+	if absf(beta) < DRIFT_EXIT_ANGLE and absf(steer_input) < 0.01:
+		_calm += dt
+	else:
+		_calm = 0.0
+	if _calm > 0.15 or speed < DRIFT_EXIT_SPEED:
+		drifting = false
+		yaw_rate = path_rate
+		wheel_v = vx
+		slide = 0.4
 
 
 # ------------------------------------------------------------------ visuals
