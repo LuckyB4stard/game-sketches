@@ -13,6 +13,7 @@ var _code_edit: LineEdit
 var _game: VBoxContainer
 var _room_label: Label
 var _status: Label
+var _warning: Label
 var _table: VBoxContainer
 var _my_card: CardView
 var _action_btn: Button
@@ -35,14 +36,15 @@ func _ready() -> void:
 
 	var code := client.room_from_link()
 	if code != "":
-		client.ensure_name()
-		client.join_room(code)
 		_show_game("Joining room %s..." % code)
+		await client.ensure_name()
+		client.join_room(code)
 	else:
 		_show_menu("")
 
 
 func _process(delta: float) -> void:
+	_warning.visible = _game.visible and not client.online and client.trying_for > 4.0
 	if _toast_left > 0.0:
 		_toast_left -= delta
 		_toast.modulate.a = clampf(_toast_left, 0.0, 1.0)
@@ -51,18 +53,22 @@ func _process(delta: float) -> void:
 # --- Buttons ------------------------------------------------------------------
 
 func _on_new_game() -> void:
-	client.ensure_name()
+	await client.ensure_name()
 	client.create_room()
 	_show_game("Creating room...")
 
 
 func _on_join() -> void:
-	var code := _code_edit.text if not OS.has_feature("web") else client.browser_prompt("Room code")
+	var code := _code_edit.text
+	if OS.has_feature("web"):
+		code = await client.ask_text("Room code")
 	code = code.strip_edges().to_upper()
+	if code == "":
+		return
 	if code.length() != 4:
 		_show_toast("Room codes are 4 letters")
 		return
-	client.ensure_name()
+	await client.ensure_name()
 	client.join_room(code)
 	_show_game("Joining room %s..." % code)
 
@@ -272,6 +278,12 @@ func _build_ui() -> void:
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_status.add_theme_font_size_override("font_size", 44)
 	_game.add_child(_status)
+	_warning = Label.new()
+	_warning.text = "Can't reach the server - retrying..."
+	_warning.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_warning.add_theme_color_override("font_color", Color("ffb4a8"))
+	_warning.visible = false
+	_game.add_child(_warning)
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED

@@ -53,10 +53,13 @@ A multiplayer game has two parts:
    on every `state_changed`. Send moves with `send_action({...})`. No game
    logic on the client beyond what's needed for display.
    - JSON numbers arrive as floats: use `int()`.
-   - Text input: use `client.browser_prompt(...)`; LineEdit doesn't open the
-     phone keyboard in web builds.
+   - Text input: use `await client.ask_text("Question")` (an HTML text box
+     over the game); LineEdit doesn't open the phone keyboard in web builds.
+     Don't use the browser's `prompt()` – it can leave the keyboard stuck.
    - Reading the room from the link, reconnecting, and keep-alive are
      handled by RoomClient.
+   - Show a "Can't reach the server - retrying..." hint while
+     `not client.online and client.trying_for > 4.0` (see highcard).
 
 Testing: open the game on two devices, or in two browser tabs with `&p=2`
 added to the second tab's link (gives that tab a separate player).

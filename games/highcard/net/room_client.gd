@@ -33,10 +33,16 @@ var player_name := ""       ## Display name (saved).
 var players: Array = []     ## [{id, name, online}] in join order; first = room creator.
 var view: Dictionary = {}   ## Latest view of the game from the server rules.
 var online := false         ## Connected and in the room.
+## Seconds spent trying to get into the room without success (0 when online
+## or idle). Show a "can't reach the server" hint once this passes ~4.
+var trying_for := 0.0
 
 const _SAVE_PATH := "user://player.cfg"
 const _PING_EVERY := 15.0
 const _PONG_TIMEOUT := 6.0
+const _CONNECT_TIMEOUT := 8.0
+
+signal _text_answered(text)
 
 var _ws: WebSocketPeer = null
 var _target := ""         # room we want to be in: "" (none), "new" or a code
@@ -44,6 +50,8 @@ var _retry_in := -1.0
 var _retries := 0
 var _ping_in := 0.0
 var _pong_wait := -1.0
+var _connecting_for := 0.0
+var _text_callback: JavaScriptObject  # must stay referenced while the text box is open
 
 
 func _ready() -> void:
@@ -51,6 +59,8 @@ func _ready() -> void:
 		if arg.begins_with("--server="):
 			server_url = arg.trim_prefix("--server=")
 	_load_identity()
+	if OS.has_feature("web"):
+		JavaScriptBridge.eval(_TEXT_BOX_JS, true)
 
 
 # --- Public API -------------------------------------------------------------
@@ -96,23 +106,84 @@ func set_player_name(new_name: String) -> void:
 	_save_identity()
 
 
-## Asks the player for text. On the web this uses the browser's own prompt,
-## which brings up the phone keyboard. Returns "" if cancelled or off the web.
-func browser_prompt(question: String, default := "") -> String:
+## Asks the player for text in a small HTML text box over the game (Godot's
+## LineEdit can't open the phone keyboard in web builds). Use with await:
+##   var code := await client.ask_text("Room code")
+## Returns "" if cancelled, and always "" off the web.
+func ask_text(question: String, default := "") -> String:
 	if not OS.has_feature("web"):
 		return ""
-	var r = JavaScriptBridge.eval("prompt(%s, %s)" % [JSON.stringify(question), JSON.stringify(default)])
-	return "" if r == null else str(r).strip_edges()
+	_text_callback = JavaScriptBridge.create_callback(_on_text_answered)
+	JavaScriptBridge.get_interface("window").godotAskText(question, default, _text_callback)
+	var answer = await _text_answered
+	_text_callback = null
+	return str(answer).strip_edges()
 
 
-## Makes sure the player has a name, asking once if needed.
+## Makes sure the player has a name, asking once if needed. Use with await.
 func ensure_name() -> void:
 	if player_name != "":
 		return
-	var n := browser_prompt("Your name")
+	var n: String = await ask_text("Your name")
 	if n == "":
 		n = "Player %d" % randi_range(10, 99)
 	set_player_name(n)
+
+
+func _on_text_answered(args: Array) -> void:
+	_text_answered.emit("" if args.is_empty() or args[0] == null else str(args[0]))
+
+
+# The text box closes by blurring a real <input>, which reliably hides the
+# phone keyboard (the browser's prompt() can leave it stuck open).
+const _TEXT_BOX_JS := """
+window.godotAskText = function (question, initial, callback) {
+	var old = document.getElementById('godot-ask');
+	if (old) old.remove();
+	var wrap = document.createElement('div');
+	wrap.id = 'godot-ask';
+	wrap.style.cssText = 'position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.55);display:flex;'
+		+ 'align-items:flex-start;justify-content:center;padding-top:18vh;font-family:sans-serif';
+	var form = document.createElement('form');
+	form.style.cssText = 'background:#fbfaf5;border-radius:18px;padding:22px;width:min(86vw,440px);box-sizing:border-box';
+	var label = document.createElement('div');
+	label.textContent = question;
+	label.style.cssText = 'font-size:20px;margin-bottom:12px;color:#1b1b1b';
+	var input = document.createElement('input');
+	input.value = initial || '';
+	input.autocomplete = 'off';
+	input.setAttribute('enterkeyhint', 'done');
+	input.style.cssText = 'width:100%;box-sizing:border-box;font-size:22px;padding:12px;border:1px solid #999;border-radius:12px';
+	var row = document.createElement('div');
+	row.style.cssText = 'display:flex;gap:10px;justify-content:flex-end;margin-top:16px';
+	var cancel = document.createElement('button');
+	cancel.type = 'button';
+	cancel.textContent = 'Cancel';
+	cancel.style.cssText = 'font-size:18px;padding:12px 18px;border:0;border-radius:12px;background:#ddd';
+	var ok = document.createElement('button');
+	ok.type = 'submit';
+	ok.textContent = 'OK';
+	ok.style.cssText = 'font-size:18px;padding:12px 22px;border:0;border-radius:12px;background:#f2c14e;font-weight:bold';
+	row.append(cancel, ok);
+	form.append(label, input, row);
+	wrap.append(form);
+	var finished = false;
+	function done(value) {
+		if (finished) return;
+		finished = true;
+		input.blur();  // closes the phone keyboard
+		wrap.remove();
+		var canvas = document.getElementById('canvas');
+		if (canvas) canvas.focus();
+		callback(value);
+	}
+	form.addEventListener('submit', function (e) { e.preventDefault(); done(input.value); });
+	cancel.addEventListener('click', function () { done(null); });
+	document.body.append(wrap);
+	input.focus();
+	input.select();
+};
+"""
 
 
 ## Link others can open to join this room.
@@ -150,6 +221,7 @@ func _start(target: String) -> void:
 
 func _connect() -> void:
 	_retry_in = -1.0
+	_connecting_for = 0.0
 	var url := "%s/ws?game=%s&room=%s&player=%s&name=%s" % [
 		server_url, game_id.uri_encode(), _target.uri_encode(), player_id, player_name.uri_encode()]
 	_ws = WebSocketPeer.new()
@@ -159,6 +231,7 @@ func _connect() -> void:
 
 
 func _process(delta: float) -> void:
+	trying_for = trying_for + delta if _target != "" and not online else 0.0
 	if _ws == null:
 		if _retry_in >= 0.0:
 			_retry_in -= delta
@@ -168,6 +241,12 @@ func _process(delta: float) -> void:
 
 	_ws.poll()
 	var state := _ws.get_ready_state()
+	if state == WebSocketPeer.STATE_CONNECTING:
+		_connecting_for += delta
+		if _connecting_for > _CONNECT_TIMEOUT:  # stuck (bad network, unreachable host)
+			_drop_socket()
+			_schedule_retry()
+			return
 	while _ws != null and _ws.get_available_packet_count() > 0:
 		_handle(_ws.get_packet().get_string_from_utf8())
 	if _ws == null:
