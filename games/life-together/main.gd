@@ -30,6 +30,17 @@ var _status_text := ""
 var _last_stats := {}         # stat -> value at the previous render, for "+3" pops
 var _overlay_kind := ""       # which sheet is open (for the open animation)
 var _overlay_anim_key := ""
+# Drag-to-scroll (Godot's ScrollContainer doesn't scroll when a touch starts on a
+# button or panel, which is almost everywhere here). See _input().
+const _DRAG_START := 14.0       # px of movement before a touch counts as a scroll
+var _drag_scroll: ScrollContainer = null
+var _drag_from := Vector2.ZERO
+var _drag_start_scroll := 0
+var _drag_moved := false
+var _drag_last_y := 0.0
+var _drag_last_t := 0
+var _fling_speed := 0.0         # px/s, decays after letting go
+var _fling_scroll: ScrollContainer = null
 var _shot_path := ""
 var _offline := false
 
@@ -86,11 +97,93 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+	if _fling_scroll != null:
+		if not is_instance_valid(_fling_scroll) or absf(_fling_speed) < 30.0:
+			_fling_scroll = null
+		else:
+			_fling_scroll.scroll_vertical -= int(_fling_speed * delta)
+			_fling_speed *= pow(0.04, delta)
 	_warning.visible = _screen.visible and not _offline and not client.online and client.trying_for > 4.0
 	if _toast_left > 0.0:
 		_toast_left -= delta
 		_toast.modulate.a = clampf(_toast_left * 2.0, 0.0, 1.0)
 		_toast.visible = _toast_left > 0.0
+
+
+# --- Touch scrolling ------------------------------------------------------------
+
+func _input(event: InputEvent) -> void:
+	var mb := event as InputEventMouseButton
+	if mb != null and mb.button_index == MOUSE_BUTTON_LEFT:
+		if mb.position.x < -1000.0:
+			return  # our own synthetic release, see below
+		if mb.pressed:
+			_fling_scroll = null
+			_drag_scroll = _scroll_at(mb.position)
+			_drag_from = mb.position
+			_drag_moved = false
+			_drag_last_y = mb.position.y
+			_drag_last_t = Time.get_ticks_msec()
+			if _drag_scroll != null:
+				_drag_start_scroll = _drag_scroll.scroll_vertical
+		elif _drag_scroll != null:
+			var was_drag := _drag_moved
+			if was_drag and is_instance_valid(_drag_scroll):
+				_fling_scroll = _drag_scroll
+			_drag_scroll = null
+			if was_drag:
+				# It was a scroll, not a tap: swallow the release and release
+				# off-screen instead, so the button under the finger doesn't fire.
+				get_viewport().set_input_as_handled()
+				var up := InputEventMouseButton.new()
+				up.button_index = MOUSE_BUTTON_LEFT
+				up.pressed = false
+				up.position = Vector2(-5000, -5000)
+				up.global_position = up.position
+				Input.parse_input_event(up)
+		return
+	var mm := event as InputEventMouseMotion
+	if mm != null and _drag_scroll != null and (mm.button_mask & MOUSE_BUTTON_MASK_LEFT) != 0:
+		if not is_instance_valid(_drag_scroll):
+			_drag_scroll = null
+			return
+		var dy := mm.position.y - _drag_from.y
+		if not _drag_moved and absf(dy) > _DRAG_START:
+			_drag_moved = true
+			_drag_from.y += signf(dy) * _DRAG_START  # no jump when the scroll starts
+			dy = mm.position.y - _drag_from.y
+		if _drag_moved:
+			_drag_scroll.scroll_vertical = _drag_start_scroll - int(dy)
+			var now := Time.get_ticks_msec()
+			var dt := maxf(float(now - _drag_last_t) / 1000.0, 0.001)
+			_fling_speed = lerpf(_fling_speed, (mm.position.y - _drag_last_y) / dt, 0.5)
+			_drag_last_y = mm.position.y
+			_drag_last_t = now
+			get_viewport().set_input_as_handled()
+
+
+## The innermost scrollable ScrollContainer under a screen point (overlay first).
+func _scroll_at(pos: Vector2) -> ScrollContainer:
+	var root: Control = _overlay if _overlay.visible else _screen
+	if not root.visible:
+		return null
+	return _find_scroll(root, pos)
+
+
+func _find_scroll(node: Node, pos: Vector2) -> ScrollContainer:
+	for i in range(node.get_child_count() - 1, -1, -1):
+		var c := node.get_child(i) as Control
+		if c == null or not c.is_visible_in_tree() or c.is_queued_for_deletion():
+			continue
+		if not c.get_global_rect().has_point(pos):
+			continue
+		var inner := _find_scroll(c, pos)
+		if inner != null:
+			return inner
+		var sc := c as ScrollContainer
+		if sc != null and sc.get_v_scroll_bar().max_value > sc.size.y + 1.0:
+			return sc
+	return null
 
 
 # --- Debug helpers --------------------------------------------------------------
