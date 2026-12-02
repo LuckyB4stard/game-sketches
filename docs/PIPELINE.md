@@ -1,0 +1,196 @@
+# How this repo works
+
+Background for anyone (human or Claude) changing the setup: the build, the
+workflows, the room server, or settings outside the repo. For writing games,
+CLAUDE.md is enough.
+
+## The flow
+
+```
+Phone: Claude app → Code → "make/change game X"
+  → Claude Code (cloud) pushes a claude/<something> branch
+  → auto-merge.yml merges it into main, then starts web.yml
+  → web.yml rebuilds only the games whose folder changed
+  → GitHub Pages: https://luckyb4stard.github.io/game-sketches/
+
+Push to main touching server/
+  → Cloudflare Workers Builds deploys the room server
+  → https://game-rooms.ilijasoskic19.workers.dev  (GET / shows status + games)
+```
+
+A change is playable about 3 minutes after Claude pushes.
+
+## The pieces
+
+### Games
+- `template/` is the starter project: Godot 4.7, Compatibility renderer,
+  portrait 720x1280, stretch `canvas_items` / `expand`, and a "Web" export
+  preset with Thread Support **off**.
+- Each `games/<name>/` is a full, independent Godot project copied from the
+  template. Godot projects can't share files, so shared code is copied in
+  (see room_client below).
+
+### Web build (`.github/workflows/web.yml`)
+- Godot plus only the two `web_nothreads_*` templates are cached in the
+  Actions cache, keyed by `GODOT_VERSION`. The full template download is ~1 GB.
+- The previous site is restored from the Actions cache together with
+  `site/.hashes`, which holds each game's git tree hash from its last good
+  build. A game is rebuilt only when `git rev-parse HEAD:games/<name>`
+  differs. The new site is saved back under a new cache key every run.
+- If a game fails to build but an older build exists, the old one stays
+  online, the index marks it ⚠️, and its hash isn't recorded, so it is
+  retried next run. A brand-new game that fails shows ❌.
+- **Shared engine**: the engine files (`index.wasm` ~38 MB, `index.js`, two
+  audio worklets) are identical for every game built with the same Godot
+  version. `.github/scripts/share_engine.sh` moves them to
+  `engine/<GODOT_VERSION>/` on the site and patches each game's index.html:
+  the `<script src>` and `"executable"` point to `../engine/<v>/index`, and
+  `"mainPack":"index.pck"` is added, because otherwise the loader looks for
+  the pck next to the engine. A game folder is then ~60–90 KB. If a game's
+  engine files ever differ from the shared copy, it keeps its own (with a
+  warning). If the restored cache has no `engine/<v>/`, everything is
+  rebuilt.
+- The run summary lists Built / Unchanged / Failed games.
+- To force a full rebuild, bump `SITE_CACHE_VERSION`. Changing
+  `GODOT_VERSION` does it automatically. GitHub evicts caches after 7 days
+  unused, which just means one full rebuild.
+
+### Auto-merge (`.github/workflows/auto-merge.yml`)
+Any push to `claude/**` is merged into main by github-actions[bot], which
+then runs `gh workflow run web.yml`. That explicit trigger is required:
+pushes made with `GITHUB_TOKEN` don't start other workflows. Cloudflare
+isn't affected by this; it sees the bot's push like any other.
+
+### Room server (`server/`)
+- One Cloudflare Worker. Each room is a SQLite-backed Durable Object (the
+  kind the free plan allows), named by its 4-letter code. It uses hibernating
+  WebSockets, and `ping` is answered automatically without waking the room.
+- `src/index.ts` handles routing, rooms, players, saving and broadcasting.
+  `src/rules.ts` is the contract for game rules. `src/games/<name>.ts` holds
+  each game's rules and is registered in `src/games/index.ts`.
+- Protocol: `wss://…/ws?game=&room=<CODE|new>&player=&name=`. The server
+  sends `welcome`, `state` (each player gets their own `view`) and `error`.
+  The client sends `{"type":"action", action}` and `ping`.
+- Close code **4000** means fatal (room missing or full, unknown game...),
+  **4001** means the same player opened the game somewhere else. Clients
+  don't reconnect after either. The message is also sent as the close
+  reason (see Gotchas).
+- Rooms delete themselves after 3 days without activity (an alarm in the
+  Durable Object).
+- There is no authentication or rate limiting. That's fine for sketches.
+
+### Room client (`lib/multiplayer/room_client.gd`)
+- This is the master copy. Each multiplayer game has a copy at
+  `games/<name>/net/room_client.gd`.
+- It handles the room code in the link (`?room=`), the player id and name
+  in `user://player.cfg`, reconnecting with backoff, a ping every 15 s with
+  a 6 s pong timeout, an 8 s connect timeout, `trying_for`, the invite link
+  and share sheet, and `ask_text()` (an HTML text box).
+- `?p=2` in a link gives that tab a separate identity, for testing two
+  players in one browser.
+
+## Settings outside the repo
+
+Rebuild checklist. None of this is visible in the code.
+
+**GitHub (repo Settings)**
+- Repo is **public** (Pages is free only for public repos).
+- Pages → Source: **GitHub Actions**.
+- Actions → General → Workflow permissions: **Read and write** (auto-merge
+  pushes to main).
+- No branch protection on main (auto-merge pushes directly).
+
+**Claude Code on the web**
+- claude.ai/code → GitHub connected, the Claude GitHub app has access to
+  this repo, and an environment exists with default settings.
+
+**Cloudflare (Workers & Pages → Create application → From Git repository)**
+- Repo `LuckyB4stard/game-sketches`, project name **`game-rooms`** (must
+  match `name` in `server/wrangler.jsonc`).
+- Root directory `server`. Build command empty. Deploy command
+  `npx wrangler deploy`.
+- Preview builds **off**. Cloudflare Access **off** (otherwise phones get a
+  login page).
+- Build watch paths `server/*` (optional; it saves redeploys).
+- Account subdomain `ilijasoskic19`. If the server URL ever changes, update
+  `DEFAULT_SERVER` in `lib/multiplayer/room_client.gd` **and every copy** in
+  `games/*/net/`.
+
+**Upgrading Godot**
+Change `GODOT_VERSION` in web.yml, the version in CLAUDE.md, and
+`config/features` in `template/project.godot`. Then open each game once in
+the new editor, or accept that Godot converts them on import.
+
+## Gotchas (each cost a debugging round)
+
+- **Black screen on the web**: Thread Support is on in the export preset,
+  or the renderer isn't Compatibility. GitHub Pages can't send the headers
+  that threaded builds need.
+- **"Stuck" right after a deploy**: GitHub Pages lets browsers cache files
+  for about 10 minutes, so the phone may run the previous build. Test in a
+  private tab.
+- **Workflows don't start workflows**: hence `gh workflow run` in
+  auto-merge.
+- **Godot drops the last message before a close**: a WebSocketPeer that goes
+  to CLOSED in the same poll as a message loses the message. The server
+  therefore puts the error text in the close reason too, and the client
+  falls back to `get_close_reason()`.
+- **A connect can hang instead of failing**, hence the 8 s connect timeout.
+  Use `trying_for` for "can't reach the server" hints, not a failure count.
+- **Browser `prompt()`** can leave the phone keyboard stuck open. Use
+  `ask_text()`; it blurs a real `<input>` on close.
+- **Godot `LineEdit` doesn't open the phone keyboard** in web builds (the
+  experimental virtual keyboard is off in the preset).
+- **The default font has no symbols or emoji** (♠ ♥ ★ ✓ ⚠). Draw shapes
+  (see `games/highcard/card_view.gd`) or use text.
+- **JSON numbers arrive in GDScript as floats**: use `int()`.
+- **The web loader resolves everything from `"executable"`**: the wasm, the
+  JS, the audio worklets and, without `"mainPack"`, the game's pck too. The
+  shared-engine patch sets both.
+- **`class_name` needs an import first**: CI runs `godot --import` before
+  exporting. For local headless runs, import first too.
+
+## Decisions (and why)
+
+- **Folders per game, not branches.** Branches are made to be merged, so
+  one wrong merge mixes games together. Folders let every game live on main,
+  side by side, with one build and one index.
+- **Auto-merge, no review.** These are sketches. Git history is the safety
+  net ("revert your last change to X").
+- **Build cache in Actions, not a `gh-pages` branch.** No build output in
+  git, and if the cache is evicted the next run just rebuilds everything.
+- **Git tree hashes, not "files changed since last push".** Builds are
+  started by a manual trigger with no "before" commit, and merges bundle
+  several commits. Comparing content hashes works however a change arrived.
+- **Room server on Cloudflare Durable Objects, not Firebase or WebRTC.**
+  The server deals and validates, so hidden cards stay hidden. State
+  survives phones sleeping. There's no host phone that can drop out. It
+  fits the free tier and deploys from the repo.
+- **Rules per game on the server, the room logic shared.** Each new
+  multiplayer game is one rules file plus the Godot side, and rooms,
+  reconnecting and per-player views come for free.
+- **Workers Builds (Cloudflare watches the repo), not a GitHub Action with
+  an API token.** No secrets to manage, and the bot's merges deploy too.
+
+## Open issues and ideas
+
+- **GitHub Pages ~1 GB site limit**: solved by the shared engine. The site
+  is ~38 MB of engine plus well under 0.1 MB per game, so this only matters
+  again for games with big assets (audio, large textures).
+- **room_client copies can drift.** After changing the master copy, copy it
+  to every `games/*/net/room_client.gd`. A CI check (diff the copies) would
+  catch drift.
+- `npm audit` warns about Wrangler's dependencies. That's build tooling
+  only, not in the deployed Worker.
+- No "your turn" push notifications. Players need the tab open.
+
+## Working on it locally (PC)
+
+- **Server**: needs Node.js. `cd server && npm install`, then `npm run dev`
+  (local server on :8787 with Durable Objects) and `npm run check`
+  (generate types + typecheck).
+- **A game against the local server**: run it with
+  `-- --server=ws://127.0.0.1:8787`.
+- **A web build locally** needs the 4.7.2 export templates (or just the
+  `web_nothreads_*` zips, referenced through `custom_template/*` in a copy
+  of the export preset).

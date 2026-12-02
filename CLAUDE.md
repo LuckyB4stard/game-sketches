@@ -3,6 +3,10 @@
 Quick game prototypes, played in a phone browser. Every push is auto-merged
 into main and published to GitHub Pages (one page per game, plus an index).
 
+Before changing the workflows, the server, the build, or anything about the
+setup itself, read `docs/PIPELINE.md` (how it fits together, settings outside
+the repo, gotchas, past decisions). Keep it up to date when you change those.
+
 ## Layout
 - `template/` – starter Godot project. Don't edit unless asked.
 - `games/<name>/` – one complete Godot project per game (own project.godot).
