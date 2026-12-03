@@ -5,11 +5,13 @@ extends Node2D
 ## part they hit; a sub whose hull reaches 0 sinks. Sunk enemies drop all
 ## their parts into your inventory (and a new one of that preset arrives
 ## later). Swap parts in the Garage (pauses the dive). If you sink,
-## `died` is emitted and main.gd returns to the menu.
+## `died` is emitted and main.gd returns to the menu; the Menu button
+## (tap twice to confirm) emits `left` and does the same.
 ##
 ## Set `start_parts` before adding it.
 
 signal died
+signal left
 
 const ShipScript = preload("res://ship.gd")
 const EnemyScript = preload("res://enemy.gd")
@@ -51,6 +53,8 @@ var _hud: Control
 var _fps_label: Label
 var _garage_layer: CanvasLayer
 var _died_sent := false
+var _menu_button: Button
+var _menu_confirm := 0.0                  # > 0 while "Leave dive?" waits for a second tap
 
 ## The player's built sub (see subs.gd).
 var sub: Dictionary:
@@ -99,6 +103,17 @@ func _ready() -> void:
 
 	var garage := UI.corner_button(ui, "Garage", 28, Vector2(1, 0), Rect2(-190, 16, 170, 60))
 	garage.pressed.connect(_open_garage)
+	_menu_button = UI.corner_button(ui, "Menu", 28, Vector2(1, 0), Rect2(-410, 16, 200, 60))
+	_menu_button.pressed.connect(_on_menu_pressed)
+
+
+## First tap asks, second tap (within 3 s) leaves the dive.
+func _on_menu_pressed() -> void:
+	if _menu_confirm > 0.0:
+		left.emit()
+	else:
+		_menu_confirm = 3.0
+		_menu_button.text = "Leave dive?"
 
 
 func _build_walls() -> void:
@@ -216,6 +231,10 @@ func _exit_tree() -> void:
 
 func _process(delta: float) -> void:
 	_fps_label.text = "%d fps" % Engine.get_frames_per_second()
+	if _menu_confirm > 0.0:
+		_menu_confirm -= delta
+		if _menu_confirm <= 0.0:
+			_menu_button.text = "Menu"
 	_hud.queue_redraw()
 	if controls.portrait:
 		return

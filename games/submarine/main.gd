@@ -27,6 +27,7 @@ func _start_dive(parts: Array) -> void:
 	var game := GameScript.new()
 	game.start_parts = parts
 	game.died.connect(_show_menu, CONNECT_DEFERRED)
+	game.left.connect(_show_menu, CONNECT_DEFERRED)
 	_set_screen(game)
 
 
