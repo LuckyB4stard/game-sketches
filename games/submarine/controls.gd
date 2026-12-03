@@ -31,6 +31,7 @@ var sticks: Array[Stick] = [move_stick, look_stick, fire_stick]
 var move_vec := Vector2.ZERO    # length 0..1
 var aim_vec := Vector2.ZERO     # unit vector, or ZERO = keep current facing
 var shooting := false
+var portrait := false   # phone held upright: game waits
 
 var _touch_seen := false
 
@@ -76,6 +77,8 @@ func _input(event: InputEvent) -> void:
 
 
 func _press(id: int, p: Vector2) -> void:
+	if portrait:
+		return
 	_layout()
 	var best: Stick = null
 	var best_d := HIT_R
@@ -114,6 +117,17 @@ func _set_vec(st: Stick, p: Vector2) -> void:
 
 
 func _process(delta: float) -> void:
+	var vs := get_viewport_rect().size
+	portrait = vs.x < vs.y
+	if portrait:
+		for st in sticks:
+			_release(st)
+			st.grow = 0.0
+		move_vec = Vector2.ZERO
+		aim_vec = Vector2.ZERO
+		shooting = false
+		queue_redraw()
+		return
 	for st in sticks:
 		var target := 1.0 if st.touch != -2 else 0.0
 		st.grow = move_toward(st.grow, target, delta * 7.0)
@@ -149,13 +163,20 @@ func _keys(left: Key, right: Key, up: Key, down: Key) -> Vector2:
 
 
 func _draw() -> void:
-	_layout()
 	var font := get_theme_default_font()
+	var vs := get_viewport_rect().size
+	if portrait:
+		draw_rect(Rect2(Vector2.ZERO, vs), Color(0.02, 0.05, 0.09))
+		draw_string(font, Vector2(0, vs.y * 0.45), "Turn your phone sideways",
+			HORIZONTAL_ALIGNMENT_CENTER, vs.x, 52)
+		draw_string(font, Vector2(0, vs.y * 0.45 + 70), "(and turn off rotation lock)",
+			HORIZONTAL_ALIGNMENT_CENTER, vs.x, 32, Color(0.7, 0.7, 0.7))
+		return
 	for st in sticks:
 		var t := 1.0 - pow(1.0 - st.grow, 3.0)   # ease out
 		var r := lerpf(SMALL_R, BIG_R, t)
 		draw_circle(st.rest, r, Color(st.color, 0.10 + 0.08 * t))
-		draw_arc(st.rest, r, 0.0, TAU, 64, Color(st.color, 0.75), 3.0, true)
+		draw_arc(st.rest, r, 0.0, TAU, 48, Color(st.color, 0.75), 3.0)
 
 		# Knob follows the finger (only once the circle has grown).
 		var knob := st.rest + st.vec * BIG_R * t

@@ -21,7 +21,11 @@ func _ready() -> void:
 	add_child(shape)
 
 
-func _physics_process(delta: float) -> void:
+# Runs every rendered frame (not at the fixed physics rate) so movement
+# stays smooth on 90/120 Hz phone screens.
+func _process(delta: float) -> void:
+	if controls.portrait:
+		return
 	var move: Vector2 = controls.move_vec
 	var aim: Vector2 = controls.aim_vec
 	thrust = move.length()
@@ -60,11 +64,11 @@ func _draw() -> void:
 		var fin := PackedVector2Array([
 			Vector2(-4, 13 * s), Vector2(-26, 34 * s), Vector2(-36, 31 * s), Vector2(-28, 12 * s)])
 		draw_colored_polygon(fin, hull_col.darkened(0.2))
-		draw_polyline(_closed(fin), dark, 2.0, true)
+		draw_polyline(_closed(fin), dark, 2.0)
 
 	# Propeller (seen from above it looks like a blade flicking side to side).
 	var blade := 14.0 * sin(_prop)
-	draw_line(Vector2(-40, -blade), Vector2(-40, blade), Color(0.7, 0.7, 0.75), 5.0, true)
+	draw_line(Vector2(-40, -blade), Vector2(-40, blade), Color(0.7, 0.7, 0.75), 5.0)
 	draw_circle(Vector2(-38, 0), 4.0, Color(0.5, 0.5, 0.55))
 
 	# Hull.
@@ -72,14 +76,14 @@ func _draw() -> void:
 		Vector2(46, 0), Vector2(36, -10), Vector2(12, -15), Vector2(-24, -15),
 		Vector2(-35, -8), Vector2(-35, 8), Vector2(-24, 15), Vector2(12, 15), Vector2(36, 10)])
 	draw_colored_polygon(hull, hull_col)
-	draw_polyline(_closed(hull), dark, 2.5, true)
-	draw_line(Vector2(-30, 0), Vector2(30, 0), hull_col.lightened(0.3), 3.0, true)
+	draw_polyline(_closed(hull), dark, 2.5)
+	draw_line(Vector2(-30, 0), Vector2(30, 0), hull_col.lightened(0.3), 3.0)
 
 	# Conning tower and nose window.
 	draw_circle(Vector2(0, 0), 10.0, hull_col.darkened(0.25))
-	draw_arc(Vector2(0, 0), 10.0, 0.0, TAU, 24, dark, 2.0, true)
+	draw_arc(Vector2(0, 0), 10.0, 0.0, TAU, 24, dark, 2.0)
 	draw_circle(Vector2(28, 0), 6.0, Color(0.55, 0.85, 1.0))
-	draw_arc(Vector2(28, 0), 6.0, 0.0, TAU, 16, dark, 2.0, true)
+	draw_arc(Vector2(28, 0), 6.0, 0.0, TAU, 16, dark, 2.0)
 
 
 func _closed(p: PackedVector2Array) -> PackedVector2Array:

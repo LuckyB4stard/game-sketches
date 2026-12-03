@@ -22,10 +22,12 @@ var bubble_timer := 0.0
 
 var ship: CharacterBody2D
 var controls: Control
+var fps_label: Label
 
 
 func _ready() -> void:
-	RenderingServer.set_default_clear_color(Color(0.01, 0.04, 0.08))
+	# The clear colour is the water, so no full-screen rectangle is drawn.
+	RenderingServer.set_default_clear_color(Color(0.03, 0.12, 0.2))
 	_build_walls()
 
 	var ui := CanvasLayer.new()
@@ -53,6 +55,12 @@ func _ready() -> void:
 	title.add_theme_font_size_override("font_size", 28)
 	title.modulate = Color(1, 1, 1, 0.6)
 	ui.add_child(title)
+
+	fps_label = Label.new()
+	fps_label.position = Vector2(24, 52)
+	fps_label.add_theme_font_size_override("font_size", 22)
+	fps_label.modulate = Color(1, 1, 1, 0.5)
+	ui.add_child(fps_label)
 
 	var share := Button.new()
 	share.text = "Share"
@@ -99,7 +107,10 @@ func _hits_wall(p: Vector2) -> bool:
 	return not WORLD.has_point(p)
 
 
-func _physics_process(delta: float) -> void:
+func _process(delta: float) -> void:
+	fps_label.text = "%d fps" % Engine.get_frames_per_second()
+	if controls.portrait:
+		return
 	var dir := Vector2.from_angle(ship.rotation)
 
 	# Firing.
@@ -123,8 +134,8 @@ func _physics_process(delta: float) -> void:
 			bullets.remove_at(i)
 
 	# Bubbles from the propeller while thrusting.
-	bubble_timer -= delta * (0.5 + ship.thrust * 4.0)
-	if bubble_timer <= 0.0:
+	bubble_timer -= delta * (0.5 + ship.thrust * 3.0)
+	if bubble_timer <= 0.0 and bubbles.size() < 30:
 		bubble_timer = 0.12
 		bubbles.append({
 			"pos": ship.position - dir * 44.0 + Vector2(randf_range(-6, 6), randf_range(-6, 6)),
@@ -163,11 +174,14 @@ func _draw() -> void:
 	var center := get_viewport().get_camera_2d().get_screen_center_position() if get_viewport().get_camera_2d() else ship.position
 	var vis := Rect2(center - view * 0.5, view).grow(60)
 
-	# Open water.
-	draw_rect(WORLD, Color(0.03, 0.12, 0.2))
+	# Rock beyond the cave edge (the camera can see a bit past it).
+	for r in [Rect2(-400, -400, WORLD.size.x + 800, 400), Rect2(-400, WORLD.size.y, WORLD.size.x + 800, 400),
+			Rect2(-400, 0, 400, WORLD.size.y), Rect2(WORLD.size.x, 0, 400, WORLD.size.y)]:
+		if r.intersects(vis):
+			draw_rect(r, Color(0.1, 0.22, 0.24))
 
 	# Drifting specks fixed to the world, so movement is easy to see.
-	var step := 110.0
+	var step := 150.0
 	var gx0 := int(floor(vis.position.x / step))
 	var gy0 := int(floor(vis.position.y / step))
 	for gx in range(gx0, int(ceil(vis.end.x / step)) + 1):
@@ -181,17 +195,15 @@ func _draw() -> void:
 	for w in walls:
 		if not w.intersects(vis):
 			continue
-		draw_rect(w, Color(0.1, 0.22, 0.24))
-		draw_rect(w.grow(-10), Color(0.13, 0.28, 0.3))
+		draw_rect(w, Color(0.13, 0.28, 0.3))
 		draw_rect(w, Color(0.35, 0.6, 0.55), false, 3.0)
 
 	for b in bubbles:
-		draw_arc(b.pos, b.r, 0.0, TAU, 12, Color(0.75, 0.9, 1.0, clampf(b.life, 0.0, 0.6)), 1.5, true)
+		draw_arc(b.pos, b.r, 0.0, TAU, 8, Color(0.75, 0.9, 1.0, clampf(b.life, 0.0, 0.6)), 1.5)
 
 	for b in bullets:
 		var d: Vector2 = b.vel.normalized()
-		draw_circle(b.pos, 9.0, Color(1.0, 0.8, 0.3, 0.2))
-		draw_line(b.pos - d * 12.0, b.pos + d * 6.0, Color(1.0, 0.85, 0.35), 6.0, true)
+		draw_line(b.pos - d * 12.0, b.pos + d * 6.0, Color(1.0, 0.85, 0.35), 6.0)
 
 	for s in sparks:
 		draw_circle(s.pos, 3.0, Color(1.0, 0.8, 0.4, clampf(s.life * 3.0, 0.0, 1.0)))
