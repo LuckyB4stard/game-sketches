@@ -198,21 +198,42 @@ static func stats(sub: Dictionary) -> Array:
 ## Draws a built sub on `ci` at `at`, facing `angle`. `prop` animates the
 ## propeller. cone_scale > 0 also draws the sensor cone at that fraction of
 ## its range (the game draws its own cone, clipped by walls).
+## `only` = a part kind ("body", "thruster", ...) draws just that part.
 static func draw_sub(ci: CanvasItem, sub: Dictionary, at: Vector2, angle: float,
-		scale: float, prop: float, cone_scale := 0.0) -> void:
+		scale: float, prop: float, cone_scale := 0.0, only := "") -> void:
 	ci.draw_set_transform(at, angle, Vector2(scale, scale))
-	var col: Color = sub.color
-	var dark := col.darkened(0.55)
+	var all := only == ""
+	if cone_scale > 0.0 and (all or only == "sensor"):
+		_draw_cone(ci, sub, Vector2(sub.nose * 0.6, 0), sub.sensor_range * cone_scale)
+	if all or only == "thruster":
+		_draw_thruster(ci, sub, prop)
+	if all or only == "guns":
+		_draw_guns(ci, sub)
+	if all or only == "body":
+		_draw_body(ci, sub)
+	ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
-	if cone_scale > 0.0:
-		var o := Vector2(sub.nose * 0.6, 0)
-		var pts := PackedVector2Array([o])
-		for i in 13:
-			var a: float = lerpf(-sub.sensor_half, sub.sensor_half, i / 12.0)
-			pts.append(o + Vector2.from_angle(a) * sub.sensor_range * cone_scale)
-		ci.draw_colored_polygon(pts, Color(sub.sensor_color, 0.12))
 
-	# Thruster: fins and propellers.
+## A sensor on its own (for the garage tray): its eye and a cone whose
+## length shows its range relative to the longest sensor.
+static func draw_sensor_icon(ci: CanvasItem, sensor: Dictionary, at: Vector2, max_len: float) -> void:
+	var sub := {"sensor_color": sensor.color, "sensor_half": sensor.half}
+	ci.draw_set_transform(at, 0.0, Vector2.ONE)
+	_draw_cone(ci, sub, Vector2.ZERO, max_len * (0.25 + 0.75 * sensor.range / 540.0), 0.35)
+	ci.draw_circle(Vector2.ZERO, 9.0, sensor.color)
+	ci.draw_arc(Vector2.ZERO, 9.0, 0.0, TAU, 16, Color(0, 0, 0, 0.5), 2.0)
+	ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+
+static func _draw_cone(ci: CanvasItem, sub: Dictionary, o: Vector2, length: float, alpha := 0.12) -> void:
+	var pts := PackedVector2Array([o])
+	for i in 13:
+		var a: float = lerpf(-sub.sensor_half, sub.sensor_half, i / 12.0)
+		pts.append(o + Vector2.from_angle(a) * length)
+	ci.draw_colored_polygon(pts, Color(sub.sensor_color, alpha))
+
+
+static func _draw_thruster(ci: CanvasItem, sub: Dictionary, prop: float) -> void:
 	var tcol: Color = sub.thruster_color
 	var fin: PackedVector2Array = sub.fin
 	for s in [1.0, -1.0]:
@@ -226,7 +247,9 @@ static func draw_sub(ci: CanvasItem, sub: Dictionary, at: Vector2, angle: float,
 		ci.draw_line(p + Vector2(0, -blade), p + Vector2(0, blade), Color(0.7, 0.7, 0.75), 5.0)
 		ci.draw_circle(p + Vector2(2, 0), 4.0, Color(0.5, 0.5, 0.55))
 
-	# Guns: barrels sticking out past the nose (their base hides under the hull).
+
+## Barrels stick out past the nose; their base hides under the hull.
+static func _draw_guns(ci: CanvasItem, sub: Dictionary) -> void:
 	var gcol: Color = sub.gun_color
 	var gw: float = sub.gun_width
 	var guns: Array = sub.guns
@@ -237,7 +260,10 @@ static func draw_sub(ci: CanvasItem, sub: Dictionary, at: Vector2, angle: float,
 		ci.draw_line(Vector2(nose - 30, g.y), g, gcol.darkened(0.6), gw + 3.0)
 		ci.draw_line(Vector2(nose - 30, g.y), g - Vector2(1.5, 0), gcol.darkened(0.15), gw)
 
-	# Body.
+
+static func _draw_body(ci: CanvasItem, sub: Dictionary) -> void:
+	var col: Color = sub.color
+	var dark := col.darkened(0.55)
 	for h: PackedVector2Array in sub.hulls:
 		ci.draw_colored_polygon(h, col)
 		ci.draw_polyline(_closed(h), dark, 2.5)
@@ -248,7 +274,6 @@ static func draw_sub(ci: CanvasItem, sub: Dictionary, at: Vector2, angle: float,
 	if w.z > 0.0:
 		ci.draw_circle(Vector2(w.x, w.y), w.z, sub.sensor_color)
 		ci.draw_arc(Vector2(w.x, w.y), w.z, 0.0, TAU, 16, dark, 2.0)
-	ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
 static func _closed(p: PackedVector2Array) -> PackedVector2Array:

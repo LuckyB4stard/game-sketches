@@ -119,6 +119,7 @@ func _set_vec(st: Stick, p: Vector2) -> void:
 
 
 func _process(delta: float) -> void:
+	_layout()
 	var vs := get_viewport_rect().size
 	portrait = vs.x < vs.y
 	if portrait:
