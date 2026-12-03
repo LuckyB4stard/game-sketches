@@ -17,6 +17,12 @@ extends RefCounted
 
 const PART_KINDS := ["body", "thruster", "guns", "sensor"]
 
+# Game pace: every part's numbers below are multiplied by these in build(),
+# so the parts keep their differences. Lower = calmer fights.
+const SPEED_SCALE := 0.55     # thrust (so top speed)
+const TURN_SCALE := 0.55
+const BULLET_SCALE := 0.5     # torpedo speed (game.gd's BULLET_LIFE keeps their range)
+
 static var _bodies: Array[Dictionary] = []
 static var _thrusters: Array[Dictionary] = []
 static var _guns: Array[Dictionary] = []
@@ -185,8 +191,8 @@ static func build(p: Array) -> Dictionary:
 
 	return {
 		"color": b.color, "thruster_color": t.color, "gun_color": g.color,
-		"accel": t.accel, "drag": b.drag, "turn": b.turn, "backward": t.backward,
-		"fire_delay": g.fire_delay, "bullet_speed": g.bullet_speed, "bullet_size": g.bullet_size,
+		"accel": t.accel * SPEED_SCALE, "drag": b.drag, "turn": b.turn * TURN_SCALE, "backward": t.backward,
+		"fire_delay": g.fire_delay, "bullet_speed": g.bullet_speed * BULLET_SCALE, "bullet_size": g.bullet_size,
 		"radius": b.radius, "nose": nose, "rear": rear, "dmg": g.dmg,
 		"broken": [false, false, false, false],   # set by ship.gd as parts break
 		"hulls": b.hulls, "tower": b.tower, "window": b.window,
@@ -199,8 +205,8 @@ static func build(p: Array) -> Dictionary:
 ## Stats scaled 0..1 for the garage bars.
 static func stats(sub: Dictionary) -> Array:
 	return [
-		["Speed", clampf(sub.accel / sub.drag / 620.0, 0.0, 1.0)],
-		["Turning", clampf(sub.turn / 8.0, 0.0, 1.0)],
+		["Speed", clampf(sub.accel / sub.drag / (620.0 * SPEED_SCALE), 0.0, 1.0)],
+		["Turning", clampf(sub.turn / (8.0 * TURN_SCALE), 0.0, 1.0)],
 		["Fire rate", clampf(1.0 / sub.fire_delay / 14.0, 0.0, 1.0)],
 		["Torpedo size", clampf(sub.bullet_size / 2.0, 0.0, 1.0)],
 		["Sensor range", clampf(sub.sensor_range / 540.0, 0.0, 1.0)],

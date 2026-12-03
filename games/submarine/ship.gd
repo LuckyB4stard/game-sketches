@@ -11,7 +11,7 @@ extends CharacterBody2D
 
 const Subs = preload("res://subs.gd")
 const BROKEN_THRUST := 0.35
-const DASH_SPEED := 700.0      # speed added by a dash (same for every sub)
+const DASH_SPEED := 420.0      # speed added by a dash (same for every sub)
 const DASH_COOLDOWN := 1.5
 
 var pilot: Object

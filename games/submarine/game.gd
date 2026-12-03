@@ -22,7 +22,7 @@ const UI = preload("res://ui.gd")
 
 const WORLD := Rect2(0, 0, 3200, 2400)
 const WALL := 80.0
-const BULLET_LIFE := 1.2
+const BULLET_LIFE := 2.4   # torpedoes are slow (subs.gd BULLET_SCALE): same range as before
 const SENSOR_RAYS := 17
 const RESPAWN_TIME := 20.0     # seconds until a sunk enemy's replacement arrives
 const SINK_DELAY := 2.0        # seconds from sinking to the menu
