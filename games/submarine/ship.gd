@@ -1,11 +1,13 @@
 extends CharacterBody2D
 
-## The player's submarine. Faces +x at rotation 0. Reads controls from
-## `controls`; handling and looks come from `sub` (see subs.gd).
+## A submarine: the player's, or an enemy's (enemy.gd extends this).
+## Faces +x at rotation 0. Steered by `pilot`, anything with move_vec,
+## aim_vec and portrait (the on-screen controls, or an enemy's AI).
+## Handling and looks come from `sub` (see subs.gd).
 
 const Subs = preload("res://subs.gd")
 
-var controls: Node
+var pilot: Object
 var sub: Dictionary
 var thrust := 0.0
 var _prop := 0.0
@@ -23,10 +25,10 @@ func _ready() -> void:
 # Runs every rendered frame (not at the fixed physics rate) so movement
 # stays smooth on 90/120 Hz phone screens.
 func _process(delta: float) -> void:
-	if controls.portrait:
+	if pilot.portrait:
 		return
-	var move: Vector2 = controls.move_vec
-	var aim: Vector2 = controls.aim_vec
+	var move: Vector2 = pilot.move_vec
+	var aim: Vector2 = pilot.aim_vec
 	thrust = move.length()
 
 	# Face where LOOK/FIRE points; otherwise face where we're going.

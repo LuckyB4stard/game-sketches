@@ -1,11 +1,14 @@
 extends Node2D
 
-## The dive: an empty cave to drive around in, with walls to get a feel
-## for movement, look and fire controls. Set `sub` before adding it.
+## The dive: a cave with rock walls and a few enemy subs that roam around
+## and only fight back once shot. Set `sub` before adding it.
 
 signal back_to_garage
 
 const ShipScript = preload("res://ship.gd")
+const EnemyScript = preload("res://enemy.gd")
+const Subs = preload("res://subs.gd")
+const ENEMY_COUNT := 6
 const ControlsScript = preload("res://controls.gd")
 
 const WORLD := Rect2(0, 0, 3200, 2400)
@@ -15,7 +18,7 @@ const BULLET_LIFE := 1.2
 var sub: Dictionary
 
 var walls: Array[Rect2] = []
-var bullets: Array[Dictionary] = []   # pos, vel, life, size
+var bullets: Array[Dictionary] = []   # pos, vel, life, size, enemy (bool)
 var sparks: Array[Dictionary] = []    # pos, vel, life
 var bubbles: Array[Dictionary] = []   # pos, vel, life, r
 var fire_timer := 0.0
@@ -24,10 +27,11 @@ const SENSOR_RAYS := 17
 var sensor_origin := Vector2.ZERO
 var sensor_ends := PackedVector2Array()   # where each ray stops (wall or full range)
 var sensor_hits := PackedVector2Array()   # rays that hit a wall
-var locked := false                       # a wall is inside the cone
+var locked := false                       # a wall or enemy is inside the cone
 var bubble_timer := 0.0
 
 var ship: CharacterBody2D
+var enemies: Array[CharacterBody2D] = []
 var controls: Control
 var fps_label: Label
 
@@ -43,10 +47,19 @@ func _ready() -> void:
 	ui.add_child(controls)
 
 	ship = ShipScript.new()
-	ship.controls = controls
+	ship.pilot = controls
 	ship.sub = sub
 	ship.position = WORLD.get_center()
 	add_child(ship)
+
+	for i in ENEMY_COUNT:
+		var e := EnemyScript.new()
+		e.game = self
+		e.sub = Subs.build(Subs.PRESETS[randi() % Subs.PRESETS.size()].parts)
+		e.position = random_free_point(700.0)
+		e.rotation = randf() * TAU
+		add_child(e)
+		enemies.append(e)
 
 	var cam := Camera2D.new()
 	cam.position_smoothing_enabled = true
@@ -108,6 +121,44 @@ func _build_walls() -> void:
 		add_child(body)
 
 
+## A random open spot (clear of rock), at least `min_from_player` away from the player.
+func random_free_point(min_from_player: float) -> Vector2:
+	var p := WORLD.get_center()
+	for attempt in 50:
+		p = Vector2(randf_range(WALL + 120, WORLD.size.x - WALL - 120),
+			randf_range(WALL + 120, WORLD.size.y - WALL - 120))
+		var clear := true
+		for r in walls:
+			if r.grow(90).has_point(p):
+				clear = false
+				break
+		if clear and (ship == null or p.distance_to(ship.position) >= min_from_player):
+			return p
+	return p
+
+
+## How far a ray from `o` along unit `d` gets before rock, capped at `max_len`.
+func ray_dist(o: Vector2, d: Vector2, max_len: float) -> float:
+	var t := max_len
+	for r in walls:
+		t = minf(t, _ray_rect(o, d, r))
+	return t
+
+
+## Fires all of `shooter`'s guns.
+func fire(shooter: CharacterBody2D, from_enemy: bool) -> void:
+	var s: Dictionary = shooter.sub
+	var dir := Vector2.from_angle(shooter.rotation)
+	for gun: Vector2 in s.guns:
+		bullets.append({
+			"pos": shooter.position + gun.rotated(shooter.rotation),
+			"vel": dir * float(s.bullet_speed) + shooter.velocity * 0.5,
+			"life": BULLET_LIFE,
+			"size": s.bullet_size,
+			"enemy": from_enemy,
+		})
+
+
 func _hits_wall(p: Vector2) -> bool:
 	for r in walls:
 		if r.has_point(p):
@@ -119,49 +170,57 @@ func _process(delta: float) -> void:
 	fps_label.text = "%d fps" % Engine.get_frames_per_second()
 	if controls.portrait:
 		return
-	var dir := Vector2.from_angle(ship.rotation)
-
 	_scan()
 
-	# Firing: only while ARMED and the sensor sees a wall.
+	# Firing: only while ARMED and the sensor sees a wall or an enemy.
 	fire_timer = maxf(fire_timer - delta, 0.0)
 	if controls.armed and locked and fire_timer <= 0.0:
 		fire_timer = sub.fire_delay
-		for gun: Vector2 in sub.guns:
-			bullets.append({
-				"pos": ship.position + gun.rotated(ship.rotation),
-				"vel": dir * sub.bullet_speed + ship.velocity * 0.5,
-				"life": BULLET_LIFE,
-				"size": sub.bullet_size,
-			})
+		fire(ship, false)
 
 	for i in range(bullets.size() - 1, -1, -1):
 		var b := bullets[i]
 		b.pos += b.vel * delta
 		b.life -= delta
-		if _hits_wall(b.pos):
+		var hit := _hits_wall(b.pos)
+		if not hit:
+			var r: float = 4.0 * float(b.size)
+			if b.enemy:
+				# No damage yet: enemy torpedoes just burst on the player.
+				hit = b.pos.distance_to(ship.position) < float(sub.radius) + r
+			else:
+				for e in enemies:
+					if b.pos.distance_to(e.position) < float(e.sub.radius) + r:
+						e.provoke()
+						hit = true
+						break
+		if hit:
 			_burst(b.pos - b.vel.normalized() * 6.0, b.vel)
 			bullets.remove_at(i)
 		elif b.life <= 0.0:
 			bullets.remove_at(i)
 
-	# Bubbles from the propeller while thrusting.
-	bubble_timer -= delta * (0.5 + ship.thrust * 3.0)
-	if bubble_timer <= 0.0 and bubbles.size() < 30:
-		bubble_timer = 0.12
-		bubbles.append({
-			"pos": ship.position - dir * 44.0 + Vector2(randf_range(-6, 6), randf_range(-6, 6)),
-			"vel": -dir * (40.0 + ship.thrust * 80.0) + Vector2(randf_range(-15, 15), randf_range(-15, 15)),
-			"life": randf_range(0.6, 1.2),
-			"r": randf_range(2.0, 5.0),
-		})
+	# Bubbles from every sub's propeller, more while thrusting.
+	bubble_timer -= delta
+	if bubble_timer <= 0.0:
+		bubble_timer = 0.06
+		for s: CharacterBody2D in [ship] + enemies:
+			if bubbles.size() >= 70 or randf() > 0.25 + s.thrust:
+				continue
+			var d := Vector2.from_angle(s.rotation)
+			bubbles.append({
+				"pos": s.position - d * 44.0 + Vector2(randf_range(-6, 6), randf_range(-6, 6)),
+				"vel": -d * (40.0 + s.thrust * 80.0) + Vector2(randf_range(-15, 15), randf_range(-15, 15)),
+				"life": randf_range(0.6, 1.2),
+				"r": randf_range(2.0, 5.0),
+			})
 
 	_step(sparks, delta, 4.0)
 	_step(bubbles, delta, 1.5)
 	queue_redraw()
 
 
-## Casts the sensor cone's rays against the walls.
+## Casts the sensor cone's rays against the walls and enemies.
 func _scan() -> void:
 	sensor_origin = ship.position + Vector2.from_angle(ship.rotation) * float(sub.nose) * 0.6
 	sensor_ends.clear()
@@ -170,9 +229,9 @@ func _scan() -> void:
 	var half: float = sub.sensor_half
 	for i in SENSOR_RAYS:
 		var d := Vector2.from_angle(ship.rotation + lerpf(-half, half, float(i) / (SENSOR_RAYS - 1)))
-		var t := rng
-		for r in walls:
-			t = minf(t, _ray_rect(sensor_origin, d, r))
+		var t := ray_dist(sensor_origin, d, rng)
+		for e in enemies:
+			t = minf(t, _ray_circle(sensor_origin, d, e.position, float(e.sub.radius)))
 		sensor_ends.append(sensor_origin + d * t)
 		if t < rng:
 			sensor_hits.append(sensor_origin + d * t)
@@ -201,6 +260,19 @@ func _ray_rect(o: Vector2, d: Vector2, r: Rect2) -> float:
 	if tmax < 0.0:
 		return INF
 	return maxf(tmin, 0.0)
+
+
+## Distance along ray (o, unit d) to a circle, or INF if it misses.
+func _ray_circle(o: Vector2, d: Vector2, c: Vector2, r: float) -> float:
+	var oc := c - o
+	var along := oc.dot(d)
+	var miss2 := oc.length_squared() - along * along
+	if miss2 > r * r:
+		return INF
+	var t := along - sqrt(r * r - miss2)
+	if t < 0.0:
+		return 0.0 if along + sqrt(r * r - miss2) >= 0.0 else INF
+	return t
 
 
 func _step(list: Array[Dictionary], delta: float, drag: float) -> void:
@@ -269,7 +341,8 @@ func _draw() -> void:
 	for b in bullets:
 		var d: Vector2 = b.vel.normalized()
 		var sz: float = b.size
-		draw_line(b.pos - d * 12.0 * sz, b.pos + d * 6.0 * sz, Color(1.0, 0.85, 0.35), 6.0 * sz)
+		var bc := Color(1.0, 0.4, 0.4) if b.enemy else Color(1.0, 0.85, 0.35)
+		draw_line(b.pos - d * 12.0 * sz, b.pos + d * 6.0 * sz, bc, 6.0 * sz)
 
 	# Where the sensor touches rock.
 	var mark := Color(1.0, 0.4, 0.3, 0.8) if controls.armed else Color(sub.sensor_color, 0.5)
@@ -278,3 +351,15 @@ func _draw() -> void:
 
 	for s in sparks:
 		draw_circle(s.pos, 3.0, Color(1.0, 0.8, 0.4, clampf(s.life * 3.0, 0.0, 1.0)))
+
+	# Arrows at the screen edge pointing to angry enemies that are off-screen.
+	var inner := Rect2(center - view * 0.5, view).grow(-40)
+	for e in enemies:
+		if e.angry <= 0.0 or inner.grow(40).has_point(e.position):
+			continue
+		var to: Vector2 = e.position - center
+		var p := center + to * minf(inner.size.x * 0.5 / maxf(absf(to.x), 1.0),
+			inner.size.y * 0.5 / maxf(absf(to.y), 1.0))
+		var dn := to.normalized()
+		draw_colored_polygon(PackedVector2Array([p + dn * 18.0, p - dn * 10.0 + dn.orthogonal() * 13.0,
+			p - dn * 10.0 - dn.orthogonal() * 13.0]), Color(1.0, 0.3, 0.25, 0.9))
