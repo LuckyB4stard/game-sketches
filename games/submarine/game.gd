@@ -8,7 +8,6 @@ signal back_to_garage
 const ShipScript = preload("res://ship.gd")
 const EnemyScript = preload("res://enemy.gd")
 const Subs = preload("res://subs.gd")
-const ENEMY_COUNT := 6
 const ControlsScript = preload("res://controls.gd")
 
 const WORLD := Rect2(0, 0, 3200, 2400)
@@ -52,10 +51,11 @@ func _ready() -> void:
 	ship.position = WORLD.get_center()
 	add_child(ship)
 
-	for i in ENEMY_COUNT:
+	# One enemy of each preset roams the cave.
+	for preset in Subs.PRESETS:
 		var e := EnemyScript.new()
 		e.game = self
-		e.sub = Subs.build(Subs.PRESETS[randi() % Subs.PRESETS.size()].parts)
+		e.sub = Subs.build(preset.parts)
 		e.position = random_free_point(700.0)
 		e.rotation = randf() * TAU
 		add_child(e)
