@@ -109,6 +109,12 @@ func _release_id(id: int) -> void:
 			_release(st)
 
 
+## Lets go of every stick (after the garage closes, on sinking, ...).
+func release_all() -> void:
+	for st in sticks:
+		_release(st)
+
+
 func _release(st: Stick) -> void:
 	st.touch = -2
 	st.vec = Vector2.ZERO

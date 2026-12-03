@@ -1,38 +1,61 @@
 extends Node2D
 
-## The dive: a cave with rock walls and a few enemy subs that roam around
-## and only fight back once shot. Set `sub` before adding it.
+## The dive: a cave with rock walls and one enemy sub of each preset. They
+## roam until shot, then fight back for a few seconds. Torpedoes damage the
+## part they hit; a sub whose hull reaches 0 sinks. Sunk enemies drop all
+## their parts into your inventory (and a new one of that preset arrives
+## later). Swap parts in the Garage (pauses the dive). If you sink,
+## `died` is emitted and main.gd returns to the menu.
+##
+## Set `start_parts` before adding it.
 
-signal back_to_garage
+signal died
 
 const ShipScript = preload("res://ship.gd")
 const EnemyScript = preload("res://enemy.gd")
-const Subs = preload("res://subs.gd")
 const ControlsScript = preload("res://controls.gd")
+const GarageScript = preload("res://garage.gd")
+const Subs = preload("res://subs.gd")
+const UI = preload("res://ui.gd")
 
 const WORLD := Rect2(0, 0, 3200, 2400)
 const WALL := 80.0
 const BULLET_LIFE := 1.2
+const SENSOR_RAYS := 17
+const RESPAWN_TIME := 20.0     # seconds until a sunk enemy's replacement arrives
+const SINK_DELAY := 2.0        # seconds from sinking to the menu
 
-var sub: Dictionary
+var start_parts: Array = [0, 0, 0, 0]
+var inventory: Array[Dictionary] = []   # {kind, index, hp}
 
 var walls: Array[Rect2] = []
-var bullets: Array[Dictionary] = []   # pos, vel, life, size, enemy (bool)
+var bullets: Array[Dictionary] = []   # pos, vel, life, size, dmg, enemy (bool)
 var sparks: Array[Dictionary] = []    # pos, vel, life
 var bubbles: Array[Dictionary] = []   # pos, vel, life, r
+var popups: Array[Dictionary] = []    # floating text: pos, text, color, life
+var respawns: Array[Dictionary] = []  # preset, time
 var fire_timer := 0.0
+var bubble_timer := 0.0
 
-const SENSOR_RAYS := 17
 var sensor_origin := Vector2.ZERO
-var sensor_ends := PackedVector2Array()   # where each ray stops (wall or full range)
+var sensor_ends := PackedVector2Array()   # where each ray stops (wall, enemy or full range)
 var sensor_hits := PackedVector2Array()   # rays that hit an enemy
 var locked := false                       # an enemy is inside the cone
-var bubble_timer := 0.0
 
 var ship: CharacterBody2D
 var enemies: Array[CharacterBody2D] = []
 var controls: Control
-var fps_label: Label
+var sunk_time := -1.0                     # >= 0 once the player has sunk
+
+var _hud: Control
+var _fps_label: Label
+var _garage_layer: CanvasLayer
+var _died_sent := false
+
+## The player's built sub (see subs.gd).
+var sub: Dictionary:
+	get:
+		return ship.sub
 
 
 func _ready() -> void:
@@ -47,19 +70,12 @@ func _ready() -> void:
 
 	ship = ShipScript.new()
 	ship.pilot = controls
-	ship.sub = sub
+	ship.set_parts(start_parts)
 	ship.position = WORLD.get_center()
 	add_child(ship)
 
-	# One enemy of each preset roams the cave.
-	for preset in Subs.PRESETS:
-		var e := EnemyScript.new()
-		e.game = self
-		e.sub = Subs.build(preset.parts)
-		e.position = random_free_point(700.0)
-		e.rotation = randf() * TAU
-		add_child(e)
-		enemies.append(e)
+	for i in Subs.PRESETS.size():
+		_spawn_enemy(i, 700.0)
 
 	var cam := Camera2D.new()
 	cam.position_smoothing_enabled = true
@@ -70,31 +86,19 @@ func _ready() -> void:
 	cam.limit_bottom = int(WORLD.end.y) + 200
 	ship.add_child(cam)
 
-	var title := Label.new()
-	title.text = "Submarine sketch"
-	title.position = Vector2(24, 16)
-	title.add_theme_font_size_override("font_size", 28)
-	title.modulate = Color(1, 1, 1, 0.6)
-	ui.add_child(title)
+	# HUD: part health, inventory count, fps.
+	_hud = Control.new()
+	_hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hud.draw.connect(_draw_hud)
+	ui.add_child(_hud)
+	_fps_label = Label.new()
+	_fps_label.position = Vector2(24, 168)
+	_fps_label.add_theme_font_size_override("font_size", 18)
+	_fps_label.modulate = Color(1, 1, 1, 0.45)
+	ui.add_child(_fps_label)
 
-	fps_label = Label.new()
-	fps_label.position = Vector2(24, 52)
-	fps_label.add_theme_font_size_override("font_size", 22)
-	fps_label.modulate = Color(1, 1, 1, 0.5)
-	ui.add_child(fps_label)
-
-	var garage := Button.new()
-	garage.text = "Garage"
-	garage.add_theme_font_size_override("font_size", 28)
-	ui.add_child(garage)
-	garage.anchor_left = 1.0
-	garage.anchor_right = 1.0
-	garage.offset_left = -190
-	garage.offset_right = -20
-	garage.offset_top = 16
-	garage.offset_bottom = 76
-	garage.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	garage.pressed.connect(func() -> void: back_to_garage.emit())
+	var garage := UI.corner_button(ui, "Garage", 28, Vector2(1, 0), Rect2(-190, 16, 170, 60))
+	garage.pressed.connect(_open_garage)
 
 
 func _build_walls() -> void:
@@ -121,6 +125,17 @@ func _build_walls() -> void:
 		add_child(body)
 
 
+func _spawn_enemy(preset: int, min_from_player: float) -> void:
+	var e := EnemyScript.new()
+	e.game = self
+	e.preset = preset
+	e.set_parts(Subs.PRESETS[preset].parts)
+	e.position = random_free_point(min_from_player)
+	e.rotation = randf() * TAU
+	add_child(e)
+	enemies.append(e)
+
+
 ## A random open spot (clear of rock), at least `min_from_player` away from the player.
 func random_free_point(min_from_player: float) -> Vector2:
 	var p := WORLD.get_center()
@@ -145,8 +160,10 @@ func ray_dist(o: Vector2, d: Vector2, max_len: float) -> float:
 	return t
 
 
-## Fires all of `shooter`'s guns.
+## Fires all of `shooter`'s guns (unless they're broken).
 func fire(shooter: CharacterBody2D, from_enemy: bool) -> void:
+	if shooter.is_broken(2):
+		return
 	var s: Dictionary = shooter.sub
 	var dir := Vector2.from_angle(shooter.rotation)
 	for gun: Vector2 in s.guns:
@@ -155,6 +172,7 @@ func fire(shooter: CharacterBody2D, from_enemy: bool) -> void:
 			"vel": dir * float(s.bullet_speed) + shooter.velocity * 0.5,
 			"life": BULLET_LIFE,
 			"size": s.bullet_size,
+			"dmg": s.dmg,
 			"enemy": from_enemy,
 		})
 
@@ -166,18 +184,74 @@ func _hits_wall(p: Vector2) -> bool:
 	return not WORLD.has_point(p)
 
 
+# --- Garage -----------------------------------------------------------------
+
+func _open_garage() -> void:
+	if _garage_layer or sunk_time >= 0.0:
+		return
+	get_tree().paused = true
+	_garage_layer = CanvasLayer.new()
+	_garage_layer.layer = 10
+	_garage_layer.process_mode = Node.PROCESS_MODE_ALWAYS
+	var g := GarageScript.new()
+	g.game = self
+	g.closed.connect(_close_garage, CONNECT_DEFERRED)
+	_garage_layer.add_child(g)
+	add_child(_garage_layer)
+
+
+func _close_garage() -> void:
+	if _garage_layer:
+		_garage_layer.queue_free()
+		_garage_layer = null
+	controls.release_all()
+	get_tree().paused = false
+
+
+func _exit_tree() -> void:
+	get_tree().paused = false
+
+
+# --- Every frame ------------------------------------------------------------
+
 func _process(delta: float) -> void:
-	fps_label.text = "%d fps" % Engine.get_frames_per_second()
+	_fps_label.text = "%d fps" % Engine.get_frames_per_second()
+	_hud.queue_redraw()
 	if controls.portrait:
 		return
-	_scan()
 
-	# Firing: only while ARMED and the sensor sees an enemy.
-	fire_timer = maxf(fire_timer - delta, 0.0)
-	if controls.armed and locked and fire_timer <= 0.0:
-		fire_timer = sub.fire_delay
-		fire(ship, false)
+	if sunk_time >= 0.0:
+		sunk_time += delta
+		if sunk_time > SINK_DELAY and not _died_sent:
+			_died_sent = true
+			died.emit()
+	else:
+		_scan()
+		# Firing: only while ARMED and the sensor sees an enemy.
+		fire_timer = maxf(fire_timer - delta, 0.0)
+		if controls.armed and locked and fire_timer <= 0.0:
+			fire_timer = sub.fire_delay
+			fire(ship, false)
 
+	for i in range(respawns.size() - 1, -1, -1):
+		respawns[i].time -= delta
+		if respawns[i].time <= 0.0:
+			_spawn_enemy(respawns[i].preset, 900.0)
+			respawns.remove_at(i)
+
+	_move_bullets(delta)
+	_make_bubbles(delta)
+	_step(sparks, delta, 4.0)
+	_step(bubbles, delta, 1.5)
+	for i in range(popups.size() - 1, -1, -1):
+		popups[i].pos += Vector2(0, -40) * delta
+		popups[i].life -= delta
+		if popups[i].life <= 0.0:
+			popups.remove_at(i)
+	queue_redraw()
+
+
+func _move_bullets(delta: float) -> void:
 	for i in range(bullets.size() - 1, -1, -1):
 		var b := bullets[i]
 		b.pos += b.vel * delta
@@ -186,13 +260,19 @@ func _process(delta: float) -> void:
 		if not hit:
 			var r: float = 4.0 * float(b.size)
 			if b.enemy:
-				# No damage yet: enemy torpedoes just burst on the player.
-				hit = b.pos.distance_to(ship.position) < float(sub.radius) + r
+				if sunk_time < 0.0 and b.pos.distance_to(ship.position) < float(sub.radius) + r:
+					hit = true
+					ship.take_hit(b.pos, b.dmg)
+					if ship.is_sunk():
+						_sink()
 			else:
 				for e in enemies:
 					if b.pos.distance_to(e.position) < float(e.sub.radius) + r:
-						e.provoke()
 						hit = true
+						e.provoke()
+						e.take_hit(b.pos, b.dmg)
+						if e.is_sunk():
+							_kill(e)
 						break
 		if hit:
 			_burst(b.pos - b.vel.normalized() * 6.0, b.vel)
@@ -200,31 +280,79 @@ func _process(delta: float) -> void:
 		elif b.life <= 0.0:
 			bullets.remove_at(i)
 
-	# Bubbles from every sub's propeller, more while thrusting.
-	bubble_timer -= delta
-	if bubble_timer <= 0.0:
-		bubble_timer = 0.06
-		for s: CharacterBody2D in [ship] + enemies:
-			if bubbles.size() >= 70 or randf() > 0.25 + s.thrust:
-				continue
-			var d := Vector2.from_angle(s.rotation)
-			bubbles.append({
-				"pos": s.position - d * 44.0 + Vector2(randf_range(-6, 6), randf_range(-6, 6)),
-				"vel": -d * (40.0 + s.thrust * 80.0) + Vector2(randf_range(-15, 15), randf_range(-15, 15)),
-				"life": randf_range(0.6, 1.2),
-				"r": randf_range(2.0, 5.0),
-			})
 
-	_step(sparks, delta, 4.0)
-	_step(bubbles, delta, 1.5)
-	queue_redraw()
+## Bubbles from every sub's propeller, more while thrusting.
+func _make_bubbles(delta: float) -> void:
+	bubble_timer -= delta
+	if bubble_timer > 0.0:
+		return
+	bubble_timer = 0.06
+	var subs: Array = enemies.duplicate()
+	if sunk_time < 0.0:
+		subs.append(ship)
+	for s: CharacterBody2D in subs:
+		if bubbles.size() >= 70 or randf() > 0.25 + s.thrust:
+			continue
+		var d := Vector2.from_angle(s.rotation)
+		bubbles.append({
+			"pos": s.position - d * 44.0 + Vector2(randf_range(-6, 6), randf_range(-6, 6)),
+			"vel": -d * (40.0 + s.thrust * 80.0) + Vector2(randf_range(-15, 15), randf_range(-15, 15)),
+			"life": randf_range(0.6, 1.2),
+			"r": randf_range(2.0, 5.0),
+		})
+
+
+## An enemy sank: its parts go into the inventory (salvaged at full health)
+## and a new one of the same preset comes later.
+func _kill(e: CharacterBody2D) -> void:
+	for k in 4:
+		var idx := int(e.parts[k])
+		inventory.append({"kind": k, "index": idx, "hp": Subs.max_hp(k, idx)})
+	_explode(e.position, e.sub.color)
+	popups.append({"pos": e.position + Vector2(0, -40), "life": 2.0, "color": Color(0.6, 1.0, 0.6),
+		"text": "+4 parts (%s)" % Subs.PRESETS[e.preset].name})
+	respawns.append({"preset": e.preset, "time": RESPAWN_TIME})
+	enemies.erase(e)
+	e.queue_free()
+
+
+## The player sank: show it, calm the enemies, then back to the menu.
+func _sink() -> void:
+	sunk_time = 0.0
+	_explode(ship.position, sub.color)
+	ship.visible = false
+	ship.process_mode = Node.PROCESS_MODE_DISABLED
+	ship.collision_layer = 0
+	controls.release_all()
+	for e in enemies:
+		e.angry = 0.0
+
+
+func _explode(pos: Vector2, col: Color) -> void:
+	for i in 40:
+		sparks.append({
+			"pos": pos + Vector2(randf_range(-15, 15), randf_range(-15, 15)),
+			"vel": Vector2.from_angle(randf() * TAU) * randf_range(60, 420),
+			"life": randf_range(0.4, 1.0),
+		})
+	for i in 20:
+		bubbles.append({
+			"pos": pos + Vector2(randf_range(-25, 25), randf_range(-25, 25)),
+			"vel": Vector2.from_angle(randf() * TAU) * randf_range(20, 120),
+			"life": randf_range(0.8, 1.6),
+			"r": randf_range(3.0, 8.0),
+		})
 
 
 ## Casts the sensor cone's rays: walls block them, enemies are targets.
+## A broken sensor sees nothing.
 func _scan() -> void:
 	sensor_origin = ship.position + Vector2.from_angle(ship.rotation) * float(sub.nose) * 0.6
 	sensor_ends.clear()
 	sensor_hits.clear()
+	locked = false
+	if ship.is_broken(3):
+		return
 	var rng: float = sub.sensor_range
 	var half: float = sub.sensor_half
 	for i in SENSOR_RAYS:
@@ -298,6 +426,8 @@ func _burst(pos: Vector2, vel: Vector2) -> void:
 		})
 
 
+# --- Drawing ----------------------------------------------------------------
+
 func _draw() -> void:
 	var view := get_viewport_rect().size
 	var center := get_viewport().get_camera_2d().get_screen_center_position() if get_viewport().get_camera_2d() else ship.position
@@ -321,7 +451,7 @@ func _draw() -> void:
 			draw_circle(Vector2(gx, gy) * step + off, r, Color(0.5, 0.75, 0.85, 0.18))
 
 	# Sensor cone, stopped by walls. Brighter while armed, red when it sees an enemy.
-	if sensor_ends.size() == SENSOR_RAYS:
+	if sunk_time < 0.0 and sensor_ends.size() == SENSOR_RAYS:
 		var c: Color = sub.sensor_color
 		if locked and controls.armed:
 			c = c.lerp(Color(1.0, 0.3, 0.25), 0.6)
@@ -355,6 +485,14 @@ func _draw() -> void:
 	for s in sparks:
 		draw_circle(s.pos, 3.0, Color(1.0, 0.8, 0.4, clampf(s.life * 3.0, 0.0, 1.0)))
 
+	var font := ThemeDB.fallback_font
+	for p in popups:
+		var c: Color = p.color
+		c.a = clampf(p.life, 0.0, 1.0)
+		draw_string_outline(font, p.pos - Vector2(150, 0), p.text, HORIZONTAL_ALIGNMENT_CENTER, 300, 26, 5,
+			Color(0, 0, 0, c.a * 0.7))
+		draw_string(font, p.pos - Vector2(150, 0), p.text, HORIZONTAL_ALIGNMENT_CENTER, 300, 26, c)
+
 	# Arrows at the screen edge pointing to angry enemies that are off-screen.
 	var inner := Rect2(center - view * 0.5, view).grow(-40)
 	for e in enemies:
@@ -366,3 +504,19 @@ func _draw() -> void:
 		var dn := to.normalized()
 		draw_colored_polygon(PackedVector2Array([p + dn * 18.0, p - dn * 10.0 + dn.orthogonal() * 13.0,
 			p - dn * 10.0 - dn.orthogonal() * 13.0]), Color(1.0, 0.3, 0.25, 0.9))
+
+
+func _draw_hud() -> void:
+	var font := ThemeDB.fallback_font
+	var vs := get_viewport_rect().size
+	if controls.portrait:
+		return
+	_hud.draw_rect(Rect2(14, 12, 330, 150), Color(0, 0, 0, 0.3))
+	UI.draw_part_hp(_hud, font, ship.parts, ship.hp, 24, 20, 310, 26, 20)
+	_hud.draw_string(font, Vector2(24, 148), "Inventory: %d parts" % inventory.size(),
+		HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(0.75, 0.85, 0.95))
+	if sunk_time >= 0.0:
+		_hud.draw_string_outline(font, Vector2(0, vs.y * 0.42), "SUNK", HORIZONTAL_ALIGNMENT_CENTER,
+			vs.x, 90, 10, Color(0, 0, 0, 0.7))
+		_hud.draw_string(font, Vector2(0, vs.y * 0.42), "SUNK", HORIZONTAL_ALIGNMENT_CENTER,
+			vs.x, 90, Color(1.0, 0.35, 0.3))

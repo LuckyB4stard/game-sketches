@@ -3,13 +3,16 @@ extends "res://ship.gd"
 ## An enemy sub: roams peacefully until shot, then chases the player and
 ## fires back for CHASE_TIME seconds (each hit restarts the timer).
 ## It is its own pilot: it fills move_vec / aim_vec for ship.gd.
+## Set its parts with set_parts() before adding it.
 
+const UI = preload("res://ui.gd")
 const CHASE_TIME := 5.0
 const ROAM_THROTTLE := 0.45
 const FEELER := 150.0          # how far ahead it looks for rock
 const KEEP_AWAY := 230.0       # chasing: back off when closer than this
 const STRAFE_RANGE := 340.0    # chasing: circle the player inside this
 const FIRE_RANGE := 750.0
+const BLIND_FIRE_RANGE := 350.0  # with a broken sensor
 const PERSONAL_SPACE := 130.0  # enemies push apart inside this
 
 var game: Node                 # game.gd: walls, player, firing
@@ -19,6 +22,7 @@ var move_vec := Vector2.ZERO
 var aim_vec := Vector2.ZERO
 var portrait := false
 
+var preset := 0                # which preset it is (for respawning)
 var angry := 0.0               # seconds of chasing left
 var fire_timer := 0.0
 var _waypoint := Vector2.ZERO
@@ -28,7 +32,6 @@ var _check_pos := Vector2.ZERO
 var _check_time := 0.0
 var _unstick := 0.0
 var _unstick_dir := Vector2.ZERO
-var _flash := 0.0
 
 
 func _ready() -> void:
@@ -42,7 +45,6 @@ func _ready() -> void:
 ## Called when a player torpedo hits it.
 func provoke() -> void:
 	angry = CHASE_TIME
-	_flash = 0.15
 
 
 func _process(delta: float) -> void:
@@ -50,8 +52,6 @@ func _process(delta: float) -> void:
 		return
 	_think(delta)
 	super._process(delta)
-	_flash = maxf(_flash - delta, 0.0)
-	modulate = Color(2.5, 2.5, 2.5) if _flash > 0.0 else Color.WHITE
 
 
 func _think(delta: float) -> void:
@@ -75,7 +75,8 @@ func _think(delta: float) -> void:
 		aim_vec = toward
 		# Fire when roughly facing the player with a clear line.
 		var facing := absf(angle_difference(rotation, to_player.angle())) < 0.3
-		if facing and dist < FIRE_RANGE and fire_timer <= 0.0 \
+		var fire_range := BLIND_FIRE_RANGE if is_broken(3) else FIRE_RANGE
+		if facing and dist < fire_range and fire_timer <= 0.0 and not is_broken(2) \
 				and game.ray_dist(position, toward, dist) >= dist - 10.0:
 			fire_timer = float(sub.fire_delay) * 1.4
 			game.fire(self, true)
@@ -175,3 +176,9 @@ func _draw() -> void:
 		var start := -PI / 2.0 - rotation
 		draw_arc(Vector2.ZERO, r, start, start + TAU * angry / CHASE_TIME, 40,
 			Color(1.0, 0.3, 0.25, 0.85), 3.0)
+	# Hull health above it once damaged (drawn unrotated).
+	var max_hull := Subs.max_hp(0, int(parts[0]))
+	if float(hp[0]) < max_hull:
+		draw_set_transform(Vector2.ZERO, -rotation, Vector2.ONE)
+		UI.draw_hp_bar(self, Rect2(-30, -r - 18, 60, 7), hp[0], max_hull)
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)

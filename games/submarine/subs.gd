@@ -9,8 +9,10 @@ extends RefCounted
 ##   sensor    – the light cone: range and width. With ARMED movement the
 ##               sub fires by itself whenever an enemy is inside the cone
 ##               (rock blocks the cone, so it can't see through walls).
-## Presets are the original four subs. build() turns three part indices
-## into the flat dictionary that ship.gd / game.gd use.
+## Every part has its own HP ("hp" = max). Guns also have "dmg" per torpedo.
+## Presets are the original four subs. build() turns part indices
+## [body, thruster, guns, sensor] into the flat dictionary that ship.gd /
+## game.gd use.
 ## All shapes face +x. Fins are given for the top side and mirrored.
 
 const PART_KINDS := ["body", "thruster", "guns", "sensor"]
@@ -40,6 +42,14 @@ static func parts(kind: String) -> Array[Dictionary]:
 	return _sensors
 
 
+static func part(kind: int, index: int) -> Dictionary:
+	return parts(PART_KINDS[kind])[index]
+
+
+static func max_hp(kind: int, index: int) -> float:
+	return float(part(kind, index).hp)
+
+
 static func _init_parts() -> void:
 	if not _bodies.is_empty():
 		return
@@ -47,7 +57,7 @@ static func _init_parts() -> void:
 	_bodies = [
 		{
 			"name": "Minnow", "color": Color(0.95, 0.72, 0.2),
-			"drag": 2.4, "turn": 5.5, "radius": 26.0,
+			"hp": 120.0, "drag": 2.4, "turn": 5.5, "radius": 26.0,
 			"nose": 46.0, "rear": -35.0, "half": 13.0,
 			"hulls": [PackedVector2Array([
 				Vector2(46, 0), Vector2(36, -10), Vector2(12, -15), Vector2(-24, -15),
@@ -56,7 +66,7 @@ static func _init_parts() -> void:
 		},
 		{
 			"name": "Dart", "color": Color(0.3, 0.85, 0.95),
-			"drag": 2.6, "turn": 7.5, "radius": 20.0,
+			"hp": 80.0, "drag": 2.6, "turn": 7.5, "radius": 20.0,
 			"nose": 58.0, "rear": -38.0, "half": 9.0,
 			"hulls": [PackedVector2Array([
 				Vector2(58, 0), Vector2(40, -7), Vector2(10, -10), Vector2(-30, -9),
@@ -65,7 +75,7 @@ static func _init_parts() -> void:
 		},
 		{
 			"name": "Hammer", "color": Color(0.85, 0.35, 0.3),
-			"drag": 2.4, "turn": 3.0, "radius": 32.0,
+			"hp": 220.0, "drag": 2.4, "turn": 3.0, "radius": 32.0,
 			"nose": 46.0, "rear": -40.0, "half": 21.0,
 			"hulls": [PackedVector2Array([
 				Vector2(46, -9), Vector2(46, 9), Vector2(34, 21), Vector2(-26, 23),
@@ -74,7 +84,7 @@ static func _init_parts() -> void:
 		},
 		{
 			"name": "Twin", "color": Color(0.45, 0.85, 0.4),
-			"drag": 2.5, "turn": 4.5, "radius": 30.0,
+			"hp": 160.0, "drag": 2.5, "turn": 4.5, "radius": 30.0,
 			"nose": 44.0, "rear": -37.0, "half": 22.0,
 			"hulls": [
 				PackedVector2Array([Vector2(12, -10), Vector2(12, 10), Vector2(-18, 10), Vector2(-18, -10)]),
@@ -88,25 +98,25 @@ static func _init_parts() -> void:
 	_thrusters = [
 		{
 			"name": "Minnow", "color": Color(0.95, 0.72, 0.2),
-			"accel": 1100.0, "backward": 0.55,
+			"hp": 60.0, "accel": 1100.0, "backward": 0.55,
 			"fin": PackedVector2Array([Vector2(31, 0), Vector2(9, -21), Vector2(-1, -18), Vector2(7, 1)]),
 			"props": [Vector2(-5, 0)], "prop_len": 14.0,
 		},
 		{
 			"name": "Dart", "color": Color(0.3, 0.85, 0.95),
-			"accel": 1550.0, "backward": 0.35,
+			"hp": 40.0, "accel": 1550.0, "backward": 0.35,
 			"fin": PackedVector2Array([Vector2(26, 0), Vector2(2, -19), Vector2(-6, -17), Vector2(4, 1)]),
 			"props": [Vector2(-4, 0)], "prop_len": 11.0,
 		},
 		{
 			"name": "Hammer", "color": Color(0.85, 0.35, 0.3),
-			"accel": 800.0, "backward": 0.7,
+			"hp": 100.0, "accel": 800.0, "backward": 0.7,
 			"fin": PackedVector2Array([Vector2(30, 0), Vector2(14, -19), Vector2(0, -16), Vector2(4, 3)]),
 			"props": [Vector2(-4, 0)], "prop_len": 18.0,
 		},
 		{
 			"name": "Twin", "color": Color(0.45, 0.85, 0.4),
-			"accel": 1000.0, "backward": 0.75,
+			"hp": 80.0, "accel": 1000.0, "backward": 0.75,
 			"fin": PackedVector2Array([Vector2(19, 0), Vector2(5, -12), Vector2(-3, -9), Vector2(3, 0)]),
 			"props": [Vector2(-3, -1), Vector2(-3, 1)], "prop_len": 9.0,
 		},
@@ -115,22 +125,22 @@ static func _init_parts() -> void:
 	_guns = [
 		{
 			"name": "Minnow", "color": Color(0.95, 0.72, 0.2),
-			"fire_delay": 0.14, "bullet_speed": 1100.0, "bullet_size": 1.0,
+			"hp": 50.0, "dmg": 10.0, "fire_delay": 0.14, "bullet_speed": 1100.0, "bullet_size": 1.0,
 			"barrels": [Vector2(8, 0)], "width": 5.0,
 		},
 		{
 			"name": "Dart", "color": Color(0.3, 0.85, 0.95),
-			"fire_delay": 0.07, "bullet_speed": 1350.0, "bullet_size": 0.65,
+			"hp": 35.0, "dmg": 5.0, "fire_delay": 0.07, "bullet_speed": 1350.0, "bullet_size": 0.65,
 			"barrels": [Vector2(12, 0)], "width": 3.0,
 		},
 		{
 			"name": "Hammer", "color": Color(0.85, 0.35, 0.3),
-			"fire_delay": 0.45, "bullet_speed": 800.0, "bullet_size": 2.0,
+			"hp": 90.0, "dmg": 35.0, "fire_delay": 0.45, "bullet_speed": 800.0, "bullet_size": 2.0,
 			"barrels": [Vector2(7, 0)], "width": 12.0,
 		},
 		{
 			"name": "Twin", "color": Color(0.45, 0.85, 0.4),
-			"fire_delay": 0.2, "bullet_speed": 1050.0, "bullet_size": 0.9,
+			"hp": 60.0, "dmg": 8.0, "fire_delay": 0.2, "bullet_speed": 1050.0, "bullet_size": 0.9,
 			"barrels": [Vector2(8, -1), Vector2(8, 1)], "width": 5.0,
 		},
 	]
@@ -138,10 +148,10 @@ static func _init_parts() -> void:
 	# Sensor cone: range in px, half-angle in radians. Its colour lights the
 	# sub's window and the cone.
 	_sensors = [
-		{"name": "Lamp", "color": Color(1.0, 0.95, 0.7), "range": 330.0, "half": 0.34},
-		{"name": "Needle", "color": Color(0.6, 0.95, 1.0), "range": 540.0, "half": 0.11},
-		{"name": "Flood", "color": Color(1.0, 0.7, 0.55), "range": 210.0, "half": 0.75},
-		{"name": "Fan", "color": Color(0.7, 1.0, 0.65), "range": 400.0, "half": 0.24},
+		{"name": "Lamp", "color": Color(1.0, 0.95, 0.7), "range": 330.0, "half": 0.34, "hp": 40.0},
+		{"name": "Needle", "color": Color(0.6, 0.95, 1.0), "range": 540.0, "half": 0.11, "hp": 30.0},
+		{"name": "Flood", "color": Color(1.0, 0.7, 0.55), "range": 210.0, "half": 0.75, "hp": 70.0},
+		{"name": "Fan", "color": Color(0.7, 1.0, 0.65), "range": 400.0, "half": 0.24, "hp": 50.0},
 	]
 
 
@@ -177,7 +187,8 @@ static func build(p: Array) -> Dictionary:
 		"color": b.color, "thruster_color": t.color, "gun_color": g.color,
 		"accel": t.accel, "drag": b.drag, "turn": b.turn, "backward": t.backward,
 		"fire_delay": g.fire_delay, "bullet_speed": g.bullet_speed, "bullet_size": g.bullet_size,
-		"radius": b.radius, "nose": nose,
+		"radius": b.radius, "nose": nose, "rear": rear, "dmg": g.dmg,
+		"broken": [false, false, false, false],   # set by ship.gd as parts break
 		"hulls": b.hulls, "tower": b.tower, "window": b.window,
 		"fin": fin, "props": props, "prop_len": t.prop_len,
 		"guns": guns, "gun_width": g.width,
@@ -234,8 +245,15 @@ static func _draw_cone(ci: CanvasItem, sub: Dictionary, o: Vector2, length: floa
 	ci.draw_colored_polygon(pts, Color(sub.sensor_color, alpha))
 
 
+## Broken parts are drawn dark and grey.
+static func _tint(sub: Dictionary, kind: int, c: Color) -> Color:
+	if sub.has("broken") and sub.broken[kind]:
+		return c.lerp(Color(0.3, 0.3, 0.32), 0.75)
+	return c
+
+
 static func _draw_thruster(ci: CanvasItem, sub: Dictionary, prop: float) -> void:
-	var tcol: Color = sub.thruster_color
+	var tcol := _tint(sub, 1, sub.thruster_color)
 	var fin: PackedVector2Array = sub.fin
 	for s in [1.0, -1.0]:
 		var f := PackedVector2Array()
@@ -251,7 +269,7 @@ static func _draw_thruster(ci: CanvasItem, sub: Dictionary, prop: float) -> void
 
 ## Barrels stick out past the nose; their base hides under the hull.
 static func _draw_guns(ci: CanvasItem, sub: Dictionary) -> void:
-	var gcol: Color = sub.gun_color
+	var gcol := _tint(sub, 2, sub.gun_color)
 	var gw: float = sub.gun_width
 	var guns: Array = sub.guns
 	var nose: float = sub.nose
@@ -263,7 +281,7 @@ static func _draw_guns(ci: CanvasItem, sub: Dictionary) -> void:
 
 
 static func _draw_body(ci: CanvasItem, sub: Dictionary) -> void:
-	var col: Color = sub.color
+	var col := _tint(sub, 0, sub.color)
 	var dark := col.darkened(0.55)
 	for h: PackedVector2Array in sub.hulls:
 		ci.draw_colored_polygon(h, col)
@@ -273,8 +291,25 @@ static func _draw_body(ci: CanvasItem, sub: Dictionary) -> void:
 	ci.draw_arc(Vector2(t.x, t.y), t.z, 0.0, TAU, 24, dark, 2.0)
 	var w: Vector3 = sub.window
 	if w.z > 0.0:
-		ci.draw_circle(Vector2(w.x, w.y), w.z, sub.sensor_color)
+		ci.draw_circle(Vector2(w.x, w.y), w.z, _tint(sub, 3, sub.sensor_color))
 		ci.draw_arc(Vector2(w.x, w.y), w.z, 0.0, TAU, 16, dark, 2.0)
+
+
+## One part on its own, centred on `c` (for garage tiles and dragging).
+static func draw_part_icon(ci: CanvasItem, kind: int, i: int, c: Vector2, scale: float, sensor_len: float) -> void:
+	var sub := build([i, i, i, i])   # each part on its own matching body
+	var nose: float = sub.nose
+	var rear: float = sub.rear
+	match kind:
+		0:
+			draw_sub(ci, sub, c - Vector2((nose + rear) * 0.5 * scale, 6), 0.0, scale, 0.6, 0.0, "body")
+		1:   # fins are wide: draw a bit smaller
+			var sc := scale * 0.68
+			draw_sub(ci, sub, c - Vector2((rear + 15) * sc, 8), 0.0, sc, 0.6, 0.0, "thruster")
+		2:
+			draw_sub(ci, sub, c - Vector2((nose - 12) * scale, 6), 0.0, scale, 0.6, 0.0, "guns")
+		3:
+			draw_sensor_icon(ci, part(3, i), c - Vector2(sensor_len * 0.5, 6), sensor_len)
 
 
 static func _closed(p: PackedVector2Array) -> PackedVector2Array:
