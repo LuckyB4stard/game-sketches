@@ -11,6 +11,8 @@ extends CharacterBody2D
 
 const Subs = preload("res://subs.gd")
 const BROKEN_THRUST := 0.35
+const DASH_SPEED := 700.0      # speed added by a dash (same for every sub)
+const DASH_COOLDOWN := 1.5
 
 var pilot: Object
 var parts: Array = [0, 0, 0, 0]
@@ -20,6 +22,7 @@ var thrust := 0.0
 var _prop := 0.0
 var _flash := 0.0
 var _shape: CircleShape2D
+var dash_cd := 0.0             # seconds until the next dash
 
 
 ## Sets the parts; hp = null gives every part full health.
@@ -64,6 +67,15 @@ func take_hit(at: Vector2, dmg: float) -> void:
 	_update_broken()
 
 
+## A quick burst of speed along unit `dir` (if the dash has recharged).
+func dash(dir: Vector2) -> bool:
+	if dash_cd > 0.0 or dir == Vector2.ZERO:
+		return false
+	dash_cd = DASH_COOLDOWN
+	velocity += dir * DASH_SPEED
+	return true
+
+
 func _update_broken() -> void:
 	for k in 4:
 		sub.broken[k] = is_broken(k)
@@ -83,6 +95,7 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	_flash = maxf(_flash - delta, 0.0)
 	modulate = Color(2.5, 2.5, 2.5) if _flash > 0.0 else Color.WHITE
+	dash_cd = maxf(dash_cd - delta, 0.0)
 	if pilot.portrait:
 		return
 	var move: Vector2 = pilot.move_vec

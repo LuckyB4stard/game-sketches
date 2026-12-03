@@ -245,6 +245,7 @@ func _process(delta: float) -> void:
 			_died_sent = true
 			died.emit()
 	else:
+		_try_dash()
 		_scan()
 		# Firing: only while ARMED and the sensor sees an enemy.
 		fire_timer = maxf(fire_timer - delta, 0.0)
@@ -268,6 +269,26 @@ func _process(delta: float) -> void:
 		if popups[i].life <= 0.0:
 			popups.remove_at(i)
 	queue_redraw()
+
+
+## DASH tapped: burst the way MOVE / ARMED points, or straight ahead if
+## neither is held.
+func _try_dash() -> void:
+	controls.dash_ready = 1.0 - ship.dash_cd / ship.DASH_COOLDOWN
+	if not controls.dash_pressed:
+		return
+	controls.dash_pressed = false
+	var dir: Vector2 = controls.move_vec.normalized()
+	if dir == Vector2.ZERO:
+		dir = Vector2.from_angle(ship.rotation)
+	if ship.dash(dir):
+		for i in 10:
+			bubbles.append({
+				"pos": ship.position - dir * 30.0 + Vector2(randf_range(-12, 12), randf_range(-12, 12)),
+				"vel": -dir * randf_range(60, 200) + Vector2(randf_range(-30, 30), randf_range(-30, 30)),
+				"life": randf_range(0.5, 1.0),
+				"r": randf_range(2.0, 5.0),
+			})
 
 
 func _move_bullets(delta: float) -> void:
