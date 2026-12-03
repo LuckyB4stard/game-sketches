@@ -6,21 +6,24 @@ extends RefCounted
 ##   body      – hull shape, size, water drag and turn speed (colour too)
 ##   thruster  – fins and propellers: thrust and how well it backs up
 ##   guns      – launchers: fire rate, torpedo speed and size
+##   sensor    – the light cone: range and width. With ARMED movement the
+##               sub fires by itself whenever a wall is inside the cone.
 ## Presets are the original four subs. build() turns three part indices
 ## into the flat dictionary that ship.gd / game.gd use.
 ## All shapes face +x. Fins are given for the top side and mirrored.
 
-const PART_KINDS := ["body", "thruster", "guns"]
+const PART_KINDS := ["body", "thruster", "guns", "sensor"]
 
 static var _bodies: Array[Dictionary] = []
 static var _thrusters: Array[Dictionary] = []
 static var _guns: Array[Dictionary] = []
+static var _sensors: Array[Dictionary] = []
 
 const PRESETS := [
-	{"name": "Minnow", "desc": "All-rounder. Quick, nimble, steady torpedoes.", "parts": [0, 0, 0]},
-	{"name": "Dart", "desc": "Fastest and sharpest turner. Rapid tiny shots, bad in reverse.", "parts": [1, 1, 1]},
-	{"name": "Hammer", "desc": "Slow, heavy tank. Turns lazily, fires huge slow torpedoes.", "parts": [2, 2, 2]},
-	{"name": "Twin", "desc": "Two hulls, two launchers. Fires pairs, steady in every direction.", "parts": [3, 3, 3]},
+	{"name": "Minnow", "desc": "All-rounder. Quick, nimble, steady torpedoes, a handy lamp.", "parts": [0, 0, 0, 0]},
+	{"name": "Dart", "desc": "Fastest and sharpest turner. Rapid tiny shots, long thin sensor, bad in reverse.", "parts": [1, 1, 1, 1]},
+	{"name": "Hammer", "desc": "Slow, heavy tank. Huge slow torpedoes, short but very wide sensor.", "parts": [2, 2, 2, 2]},
+	{"name": "Twin", "desc": "Two hulls, two launchers. Fires pairs, steady in every direction.", "parts": [3, 3, 3, 3]},
 ]
 
 
@@ -31,7 +34,9 @@ static func parts(kind: String) -> Array[Dictionary]:
 			return _bodies
 		"thruster":
 			return _thrusters
-	return _guns
+		"guns":
+			return _guns
+	return _sensors
 
 
 static func _init_parts() -> void:
@@ -73,7 +78,7 @@ static func _init_parts() -> void:
 			"hulls": [
 				PackedVector2Array([Vector2(12, -10), Vector2(12, 10), Vector2(-18, 10), Vector2(-18, -10)]),
 				_pod(-15.0), _pod(15.0)],
-			"tower": Vector3(-3, 0, 9), "window": Vector3(0, 0, 0),
+			"tower": Vector3(-3, 0, 9), "window": Vector3(-3, 0, 5),
 		},
 	]
 	# Fin points: x relative to the body's rear, y relative to its half-width
@@ -129,6 +134,15 @@ static func _init_parts() -> void:
 		},
 	]
 
+	# Sensor cone: range in px, half-angle in radians. Its colour lights the
+	# sub's window and the cone.
+	_sensors = [
+		{"name": "Lamp", "color": Color(1.0, 0.95, 0.7), "range": 330.0, "half": 0.34},
+		{"name": "Needle", "color": Color(0.6, 0.95, 1.0), "range": 540.0, "half": 0.11},
+		{"name": "Flood", "color": Color(1.0, 0.7, 0.55), "range": 210.0, "half": 0.75},
+		{"name": "Fan", "color": Color(0.7, 1.0, 0.65), "range": 400.0, "half": 0.24},
+	]
+
 
 static func _pod(y: float) -> PackedVector2Array:
 	return PackedVector2Array([
@@ -136,12 +150,13 @@ static func _pod(y: float) -> PackedVector2Array:
 		Vector2(-28, y + 8), Vector2(34, y + 8)])
 
 
-## Builds a sub from part indices [body, thruster, guns].
+## Builds a sub from part indices [body, thruster, guns, sensor].
 static func build(p: Array) -> Dictionary:
 	_init_parts()
 	var b: Dictionary = _bodies[int(p[0])]
 	var t: Dictionary = _thrusters[int(p[1])]
 	var g: Dictionary = _guns[int(p[2])]
+	var sn: Dictionary = _sensors[int(p[3])]
 	var nose: float = b.nose
 	var rear: float = b.rear
 	var half: float = b.half
@@ -165,6 +180,7 @@ static func build(p: Array) -> Dictionary:
 		"hulls": b.hulls, "tower": b.tower, "window": b.window,
 		"fin": fin, "props": props, "prop_len": t.prop_len,
 		"guns": guns, "gun_width": g.width,
+		"sensor_color": sn.color, "sensor_range": sn.range, "sensor_half": sn.half,
 	}
 
 
@@ -175,20 +191,26 @@ static func stats(sub: Dictionary) -> Array:
 		["Turning", clampf(sub.turn / 8.0, 0.0, 1.0)],
 		["Fire rate", clampf(1.0 / sub.fire_delay / 14.0, 0.0, 1.0)],
 		["Torpedo size", clampf(sub.bullet_size / 2.0, 0.0, 1.0)],
+		["Sensor range", clampf(sub.sensor_range / 540.0, 0.0, 1.0)],
 	]
 
 
-## Draws a built sub on `ci` at `at`, facing `angle`. `prop` animates the propeller.
+## Draws a built sub on `ci` at `at`, facing `angle`. `prop` animates the
+## propeller. cone_scale > 0 also draws the sensor cone at that fraction of
+## its range (the game draws its own cone, clipped by walls).
 static func draw_sub(ci: CanvasItem, sub: Dictionary, at: Vector2, angle: float,
-		scale: float, prop: float, headlight := false) -> void:
+		scale: float, prop: float, cone_scale := 0.0) -> void:
 	ci.draw_set_transform(at, angle, Vector2(scale, scale))
 	var col: Color = sub.color
 	var dark := col.darkened(0.55)
 
-	if headlight:
-		ci.draw_colored_polygon(PackedVector2Array([
-			Vector2(40, -8), Vector2(330, -110), Vector2(330, 110), Vector2(40, 8)]),
-			Color(1.0, 0.95, 0.7, 0.07))
+	if cone_scale > 0.0:
+		var o := Vector2(sub.nose * 0.6, 0)
+		var pts := PackedVector2Array([o])
+		for i in 13:
+			var a: float = lerpf(-sub.sensor_half, sub.sensor_half, i / 12.0)
+			pts.append(o + Vector2.from_angle(a) * sub.sensor_range * cone_scale)
+		ci.draw_colored_polygon(pts, Color(sub.sensor_color, 0.12))
 
 	# Thruster: fins and propellers.
 	var tcol: Color = sub.thruster_color
@@ -224,7 +246,7 @@ static func draw_sub(ci: CanvasItem, sub: Dictionary, at: Vector2, angle: float,
 	ci.draw_arc(Vector2(t.x, t.y), t.z, 0.0, TAU, 24, dark, 2.0)
 	var w: Vector3 = sub.window
 	if w.z > 0.0:
-		ci.draw_circle(Vector2(w.x, w.y), w.z, Color(0.55, 0.85, 1.0))
+		ci.draw_circle(Vector2(w.x, w.y), w.z, sub.sensor_color)
 		ci.draw_arc(Vector2(w.x, w.y), w.z, 0.0, TAU, 16, dark, 2.0)
 	ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 

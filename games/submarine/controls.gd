@@ -1,9 +1,11 @@
 extends Control
 
-## On-screen sticks: MOVE (left), LOOK and FIRE (right).
+## On-screen sticks: MOVE and ARMED (left), LOOK (right).
+## ARMED moves exactly like MOVE but arms the guns: the sub then fires by
+## itself whenever its sensor cone sees a wall.
 ## Each is a small circle that grows into a big one while held; the knob
 ## follows the finger. Mouse works too (as one finger), plus keys:
-## WASD move, arrow keys look, Space fire.
+## WASD move, hold Space to arm, arrow keys look.
 
 class Stick:
 	var rest := Vector2.ZERO
@@ -24,13 +26,13 @@ const DEAD := 0.15
 
 var move_stick := Stick.new(Color(0.4, 0.8, 1.0), "MOVE")
 var look_stick := Stick.new(Color(0.55, 1.0, 0.55), "LOOK")
-var fire_stick := Stick.new(Color(1.0, 0.45, 0.35), "FIRE")
-var sticks: Array[Stick] = [move_stick, look_stick, fire_stick]
+var armed_stick := Stick.new(Color(1.0, 0.45, 0.35), "ARMED")
+var sticks: Array[Stick] = [move_stick, armed_stick, look_stick]
 
 # Read by the game every frame.
 var move_vec := Vector2.ZERO    # length 0..1
 var aim_vec := Vector2.ZERO     # unit vector, or ZERO = keep current facing
-var shooting := false
+var armed := false              # ARMED stick (or Space) held
 var portrait := false   # phone held upright: game waits
 
 var _touch_seen := false
@@ -43,9 +45,9 @@ func _ready() -> void:
 
 func _layout() -> void:
 	var s := get_viewport_rect().size
-	move_stick.rest = Vector2(200, s.y - 190)
-	look_stick.rest = Vector2(s.x - 370, s.y - 150)
-	fire_stick.rest = Vector2(s.x - 170, s.y - 260)
+	move_stick.rest = Vector2(170, s.y - 260)
+	armed_stick.rest = Vector2(370, s.y - 150)
+	look_stick.rest = Vector2(s.x - 200, s.y - 200)
 
 
 func _notification(what: int) -> void:
@@ -125,28 +127,26 @@ func _process(delta: float) -> void:
 			st.grow = 0.0
 		move_vec = Vector2.ZERO
 		aim_vec = Vector2.ZERO
-		shooting = false
+		armed = false
 		queue_redraw()
 		return
 	for st in sticks:
 		var target := 1.0 if st.touch != -2 else 0.0
 		st.grow = move_toward(st.grow, target, delta * 7.0)
 
-	# Movement: stick, or WASD.
+	# Movement: MOVE or ARMED stick (ARMED wins if both are held), or WASD.
+	armed = armed_stick.touch != -2 or Input.is_physical_key_pressed(KEY_SPACE)
+	var mv := armed_stick.vec if armed_stick.touch != -2 else move_stick.vec
 	move_vec = Vector2.ZERO
-	if move_stick.vec.length() > DEAD:
-		var l := (move_stick.vec.length() - DEAD) / (1.0 - DEAD)
-		move_vec = move_stick.vec.normalized() * l
+	if mv.length() > DEAD:
+		move_vec = mv.normalized() * (mv.length() - DEAD) / (1.0 - DEAD)
 	var k := _keys(KEY_A, KEY_D, KEY_W, KEY_S)
 	if k != Vector2.ZERO:
 		move_vec = k
 
-	# Aim: FIRE wins over LOOK; centred finger = keep facing.
+	# Look: centred finger = keep facing.
 	aim_vec = Vector2.ZERO
-	shooting = fire_stick.touch != -2 or Input.is_physical_key_pressed(KEY_SPACE)
-	if fire_stick.touch != -2 and fire_stick.vec.length() > DEAD:
-		aim_vec = fire_stick.vec.normalized()
-	elif look_stick.touch != -2 and look_stick.vec.length() > DEAD:
+	if look_stick.touch != -2 and look_stick.vec.length() > DEAD:
 		aim_vec = look_stick.vec.normalized()
 	var a := _keys(KEY_LEFT, KEY_RIGHT, KEY_UP, KEY_DOWN)
 	if a != Vector2.ZERO:
@@ -182,7 +182,7 @@ func _draw() -> void:
 		var knob := st.rest + st.vec * BIG_R * t
 		var kr := lerpf(SMALL_R * 0.5, 34.0, t)
 		draw_circle(knob, kr, Color(st.color, 0.85))
-		if st == fire_stick:
+		if st == armed_stick:
 			draw_circle(knob, kr * 0.4, Color(1, 1, 1, 0.8))
 
 		# Arrow on the rim pointing where the finger points.

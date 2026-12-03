@@ -1,5 +1,5 @@
 {
   "title": "Submarine",
-  "description": "Sketch: pick a preset sub or build your own from body, thruster and guns, then cruise an empty cave. Move stick on the left, look and fire sticks on the right that grow when you hold them. Play in landscape.",
+  "description": "Sketch: build a sub from body, thruster, guns and sensor, then cruise an empty cave. Move with MOVE, or with ARMED to fire automatically whenever the sensor cone sees a wall. LOOK turns the sub. Play in landscape.",
   "tags": ["Shooter", "Sketch"]
 }

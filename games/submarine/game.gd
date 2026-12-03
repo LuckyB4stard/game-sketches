@@ -19,6 +19,12 @@ var bullets: Array[Dictionary] = []   # pos, vel, life, size
 var sparks: Array[Dictionary] = []    # pos, vel, life
 var bubbles: Array[Dictionary] = []   # pos, vel, life, r
 var fire_timer := 0.0
+
+const SENSOR_RAYS := 17
+var sensor_origin := Vector2.ZERO
+var sensor_ends := PackedVector2Array()   # where each ray stops (wall or full range)
+var sensor_hits := PackedVector2Array()   # rays that hit a wall
+var locked := false                       # a wall is inside the cone
 var bubble_timer := 0.0
 
 var ship: CharacterBody2D
@@ -115,9 +121,11 @@ func _process(delta: float) -> void:
 		return
 	var dir := Vector2.from_angle(ship.rotation)
 
-	# Firing.
+	_scan()
+
+	# Firing: only while ARMED and the sensor sees a wall.
 	fire_timer = maxf(fire_timer - delta, 0.0)
-	if controls.shooting and fire_timer <= 0.0:
+	if controls.armed and locked and fire_timer <= 0.0:
 		fire_timer = sub.fire_delay
 		for gun: Vector2 in sub.guns:
 			bullets.append({
@@ -151,6 +159,48 @@ func _process(delta: float) -> void:
 	_step(sparks, delta, 4.0)
 	_step(bubbles, delta, 1.5)
 	queue_redraw()
+
+
+## Casts the sensor cone's rays against the walls.
+func _scan() -> void:
+	sensor_origin = ship.position + Vector2.from_angle(ship.rotation) * float(sub.nose) * 0.6
+	sensor_ends.clear()
+	sensor_hits.clear()
+	var rng: float = sub.sensor_range
+	var half: float = sub.sensor_half
+	for i in SENSOR_RAYS:
+		var d := Vector2.from_angle(ship.rotation + lerpf(-half, half, float(i) / (SENSOR_RAYS - 1)))
+		var t := rng
+		for r in walls:
+			t = minf(t, _ray_rect(sensor_origin, d, r))
+		sensor_ends.append(sensor_origin + d * t)
+		if t < rng:
+			sensor_hits.append(sensor_origin + d * t)
+	locked = not sensor_hits.is_empty()
+
+
+## Distance along ray (o, unit d) to rect r, or INF if it misses.
+func _ray_rect(o: Vector2, d: Vector2, r: Rect2) -> float:
+	var tmin := -INF
+	var tmax := INF
+	for axis in 2:
+		var oa := o[axis]
+		var da := d[axis]
+		var lo := r.position[axis]
+		var hi := r.end[axis]
+		if absf(da) < 0.000001:
+			if oa < lo or oa > hi:
+				return INF
+		else:
+			var t1 := (lo - oa) / da
+			var t2 := (hi - oa) / da
+			tmin = maxf(tmin, minf(t1, t2))
+			tmax = minf(tmax, maxf(t1, t2))
+			if tmin > tmax:
+				return INF
+	if tmax < 0.0:
+		return INF
+	return maxf(tmin, 0.0)
 
 
 func _step(list: Array[Dictionary], delta: float, drag: float) -> void:
@@ -195,6 +245,17 @@ func _draw() -> void:
 			var r := 1.5 + float((hsh / 8100) % 3)
 			draw_circle(Vector2(gx, gy) * step + off, r, Color(0.5, 0.75, 0.85, 0.18))
 
+	# Sensor cone, stopped by walls. Brighter while armed, red when it sees a wall.
+	if sensor_ends.size() == SENSOR_RAYS:
+		var c: Color = sub.sensor_color
+		if locked and controls.armed:
+			c = c.lerp(Color(1.0, 0.3, 0.25), 0.6)
+		c.a = (0.18 if locked else 0.13) if controls.armed else 0.07
+		var cols := PackedColorArray([c, c, c])
+		for i in SENSOR_RAYS - 1:
+			draw_primitive(PackedVector2Array([sensor_origin, sensor_ends[i], sensor_ends[i + 1]]),
+				cols, PackedVector2Array())
+
 	# Rock walls.
 	for w in walls:
 		if not w.intersects(vis):
@@ -209,6 +270,11 @@ func _draw() -> void:
 		var d: Vector2 = b.vel.normalized()
 		var sz: float = b.size
 		draw_line(b.pos - d * 12.0 * sz, b.pos + d * 6.0 * sz, Color(1.0, 0.85, 0.35), 6.0 * sz)
+
+	# Where the sensor touches rock.
+	var mark := Color(1.0, 0.4, 0.3, 0.8) if controls.armed else Color(sub.sensor_color, 0.5)
+	for h in sensor_hits:
+		draw_circle(h, 3.0, mark)
 
 	for s in sparks:
 		draw_circle(s.pos, 3.0, Color(1.0, 0.8, 0.4, clampf(s.life * 3.0, 0.0, 1.0)))

@@ -50,4 +50,4 @@ func _process(delta: float) -> void:
 
 
 func _draw() -> void:
-	Subs.draw_sub(self, sub, Vector2.ZERO, 0.0, 1.0, _prop, true)
+	Subs.draw_sub(self, sub, Vector2.ZERO, 0.0, 1.0, _prop)
