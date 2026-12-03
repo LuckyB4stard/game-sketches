@@ -26,8 +26,8 @@ var fire_timer := 0.0
 const SENSOR_RAYS := 17
 var sensor_origin := Vector2.ZERO
 var sensor_ends := PackedVector2Array()   # where each ray stops (wall or full range)
-var sensor_hits := PackedVector2Array()   # rays that hit a wall
-var locked := false                       # a wall or enemy is inside the cone
+var sensor_hits := PackedVector2Array()   # rays that hit an enemy
+var locked := false                       # an enemy is inside the cone
 var bubble_timer := 0.0
 
 var ship: CharacterBody2D
@@ -172,7 +172,7 @@ func _process(delta: float) -> void:
 		return
 	_scan()
 
-	# Firing: only while ARMED and the sensor sees a wall or an enemy.
+	# Firing: only while ARMED and the sensor sees an enemy.
 	fire_timer = maxf(fire_timer - delta, 0.0)
 	if controls.armed and locked and fire_timer <= 0.0:
 		fire_timer = sub.fire_delay
@@ -220,7 +220,7 @@ func _process(delta: float) -> void:
 	queue_redraw()
 
 
-## Casts the sensor cone's rays against the walls and enemies.
+## Casts the sensor cone's rays: walls block them, enemies are targets.
 func _scan() -> void:
 	sensor_origin = ship.position + Vector2.from_angle(ship.rotation) * float(sub.nose) * 0.6
 	sensor_ends.clear()
@@ -229,11 +229,14 @@ func _scan() -> void:
 	var half: float = sub.sensor_half
 	for i in SENSOR_RAYS:
 		var d := Vector2.from_angle(ship.rotation + lerpf(-half, half, float(i) / (SENSOR_RAYS - 1)))
-		var t := ray_dist(sensor_origin, d, rng)
+		# Rock stops the light (so enemies behind it stay hidden) but only
+		# an enemy counts as a target.
+		var t_wall := ray_dist(sensor_origin, d, rng)
+		var t := t_wall
 		for e in enemies:
 			t = minf(t, _ray_circle(sensor_origin, d, e.position, float(e.sub.radius)))
 		sensor_ends.append(sensor_origin + d * t)
-		if t < rng:
+		if t < t_wall:
 			sensor_hits.append(sensor_origin + d * t)
 	locked = not sensor_hits.is_empty()
 
@@ -317,7 +320,7 @@ func _draw() -> void:
 			var r := 1.5 + float((hsh / 8100) % 3)
 			draw_circle(Vector2(gx, gy) * step + off, r, Color(0.5, 0.75, 0.85, 0.18))
 
-	# Sensor cone, stopped by walls. Brighter while armed, red when it sees a wall.
+	# Sensor cone, stopped by walls. Brighter while armed, red when it sees an enemy.
 	if sensor_ends.size() == SENSOR_RAYS:
 		var c: Color = sub.sensor_color
 		if locked and controls.armed:
@@ -344,7 +347,7 @@ func _draw() -> void:
 		var bc := Color(1.0, 0.4, 0.4) if b.enemy else Color(1.0, 0.85, 0.35)
 		draw_line(b.pos - d * 12.0 * sz, b.pos + d * 6.0 * sz, bc, 6.0 * sz)
 
-	# Where the sensor touches rock.
+	# Where the sensor touches an enemy.
 	var mark := Color(1.0, 0.4, 0.3, 0.8) if controls.armed else Color(sub.sensor_color, 0.5)
 	for h in sensor_hits:
 		draw_circle(h, 3.0, mark)

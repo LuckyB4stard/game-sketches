@@ -1,5 +1,5 @@
 {
   "title": "Submarine",
-  "description": "Sketch: build a sub from body, thruster, guns and sensor, then explore a cave with roaming enemy subs that fight back for a few seconds when you shoot them. ARMED movement fires automatically at whatever the sensor cone sees. Play in landscape.",
+  "description": "Sketch: build a sub from body, thruster, guns and sensor, then explore a cave with roaming enemy subs that fight back for a few seconds when you shoot them. ARMED movement fires automatically at enemies in the sensor cone. Play in landscape.",
   "tags": ["Shooter", "Sketch"]
 }

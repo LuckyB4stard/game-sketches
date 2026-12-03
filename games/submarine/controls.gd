@@ -2,7 +2,7 @@ extends Control
 
 ## On-screen sticks: MOVE and ARMED (left), LOOK (right).
 ## ARMED moves exactly like MOVE but arms the guns: the sub then fires by
-## itself whenever its sensor cone sees a wall.
+## itself whenever its sensor cone sees an enemy.
 ## Each is a small circle that grows into a big one while held; the knob
 ## follows the finger. Mouse works too (as one finger), plus keys:
 ## WASD move, hold Space to arm, arrow keys look.

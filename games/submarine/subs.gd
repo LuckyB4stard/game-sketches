@@ -7,7 +7,8 @@ extends RefCounted
 ##   thruster  – fins and propellers: thrust and how well it backs up
 ##   guns      – launchers: fire rate, torpedo speed and size
 ##   sensor    – the light cone: range and width. With ARMED movement the
-##               sub fires by itself whenever a wall is inside the cone.
+##               sub fires by itself whenever an enemy is inside the cone
+##               (rock blocks the cone, so it can't see through walls).
 ## Presets are the original four subs. build() turns three part indices
 ## into the flat dictionary that ship.gd / game.gd use.
 ## All shapes face +x. Fins are given for the top side and mirrored.
