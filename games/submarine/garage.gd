@@ -14,7 +14,7 @@ var _buttons: Array[Button] = []
 
 
 func _ready() -> void:
-	set_anchors_preset(PRESET_FULL_RECT)
+	set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	mouse_filter = MOUSE_FILTER_STOP
 
 	var cfg := ConfigFile.new()
@@ -87,6 +87,11 @@ func _select(i: int) -> void:
 
 func _process(delta: float) -> void:
 	_time += delta
+	# Always cover the whole screen (anchors alone don't size us under a CanvasLayer).
+	var vs := get_viewport_rect().size
+	if size != vs:
+		position = Vector2.ZERO
+		size = vs
 	for b in _buttons:
 		b.visible = not _portrait()
 	queue_redraw()
