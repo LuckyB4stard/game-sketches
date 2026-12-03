@@ -4,7 +4,6 @@ extends Node2D
 
 const GarageScript = preload("res://garage.gd")
 const GameScript = preload("res://game.gd")
-const Subs = preload("res://subs.gd")
 
 var _screen: Node
 
@@ -22,10 +21,10 @@ func _show_garage() -> void:
 	_set_screen(layer)
 
 
-func _start_dive(index: int) -> void:
+func _start_dive(sub: Dictionary) -> void:
 	_clear()
 	var game := GameScript.new()
-	game.sub = Subs.list()[index]
+	game.sub = sub
 	game.back_to_garage.connect(_show_garage, CONNECT_DEFERRED)
 	_set_screen(game)
 

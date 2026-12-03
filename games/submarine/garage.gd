@@ -1,14 +1,16 @@
 extends Control
 
-## First screen: pick a submarine, see its stats, then Dive.
+## First screen: pick a preset sub or build your own from parts, then Dive.
 
-signal dive(index: int)
+signal dive(sub: Dictionary)
 
 const Share = preload("res://share/share.gd")
 const Subs = preload("res://subs.gd")
 const SAVE_PATH := "user://garage.cfg"
+const PART_LABELS := ["Body", "Thruster", "Guns"]
 
-var selected := 0
+var selected := 0                 # 0..3 = preset, 4 = custom
+var custom: Array = [0, 0, 0]     # part indices: body, thruster, guns
 var _time := 0.0
 var _buttons: Array[Button] = []
 
@@ -19,7 +21,11 @@ func _ready() -> void:
 
 	var cfg := ConfigFile.new()
 	if cfg.load(SAVE_PATH) == OK:
-		selected = clampi(int(cfg.get_value("garage", "sub", 0)), 0, Subs.list().size() - 1)
+		selected = clampi(int(cfg.get_value("garage", "sub", 0)), 0, Subs.PRESETS.size())
+		var c = cfg.get_value("garage", "custom", [0, 0, 0])
+		if c is Array and c.size() == 3:
+			for i in 3:
+				custom[i] = clampi(int(c[i]), 0, Subs.parts(Subs.PART_KINDS[i]).size() - 1)
 
 	var share := _button("Share", 30)
 	share.anchor_left = 1.0
@@ -39,7 +45,7 @@ func _ready() -> void:
 	go.offset_right = -40
 	go.offset_top = -190
 	go.offset_bottom = -50
-	go.pressed.connect(func() -> void: dive.emit(selected))
+	go.pressed.connect(func() -> void: dive.emit(current_sub()))
 
 
 func _button(text: String, font_size: int) -> Button:
@@ -53,35 +59,85 @@ func _button(text: String, font_size: int) -> Button:
 	return b
 
 
+func _parts_of(i: int) -> Array:
+	return custom if i == Subs.PRESETS.size() else Subs.PRESETS[i].parts
+
+
+func current_sub() -> Dictionary:
+	return Subs.build(_parts_of(selected))
+
+
+func _is_custom() -> bool:
+	return selected == Subs.PRESETS.size()
+
+
+# --- Layout -----------------------------------------------------------------
+
 func _card_rects() -> Array[Rect2]:
-	var s := size
 	var rects: Array[Rect2] = []
-	var w := 190.0
-	var h := 150.0
-	for i in Subs.list().size():
-		rects.append(Rect2(40 + i * (w + 20), s.y - h - 40, w, h))
+	var w := 160.0
+	var h := 135.0
+	for i in Subs.PRESETS.size() + 1:
+		rects.append(Rect2(40 + i * (w + 16), size.y - h - 40, w, h))
 	return rects
+
+
+func _col_x() -> float:
+	return size.x * 0.48
+
+
+## For each part row: [left arrow rect, right arrow rect].
+func _picker_rects() -> Array:
+	var x := _col_x() + 150
+	var rows := []
+	for i in 3:
+		var y := 180.0 + i * 64.0
+		rows.append([Rect2(x, y, 64, 54), Rect2(x + 64 + 230, y, 64, 54)])
+	return rows
 
 
 func _portrait() -> bool:
 	return size.x < size.y
 
 
+# --- Input ------------------------------------------------------------------
+
 func _gui_input(event: InputEvent) -> void:
 	if _portrait():
 		return
-	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-		var rects := _card_rects()
-		for i in rects.size():
-			if rects[i].has_point(event.position):
-				_select(i)
-				accept_event()
+	if not (event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT):
+		return
+	var p: Vector2 = event.position
+	var rects := _card_rects()
+	for i in rects.size():
+		if rects[i].has_point(p):
+			_select(i)
+			accept_event()
+			return
+	if _is_custom():
+		var rows := _picker_rects()
+		for i in 3:
+			for side in 2:
+				if rows[i][side].grow(8).has_point(p):
+					var n := Subs.parts(Subs.PART_KINDS[i]).size()
+					custom[i] = posmod(int(custom[i]) + (1 if side == 1 else -1), n)
+					_save()
+					accept_event()
+					return
 
 
 func _select(i: int) -> void:
+	# Opening Custom for the first time starts from the preset you were on.
+	if i == Subs.PRESETS.size() and not _is_custom() and custom == [0, 0, 0]:
+		custom = Subs.PRESETS[selected].parts.duplicate()
 	selected = i
+	_save()
+
+
+func _save() -> void:
 	var cfg := ConfigFile.new()
-	cfg.set_value("garage", "sub", i)
+	cfg.set_value("garage", "sub", selected)
+	cfg.set_value("garage", "custom", custom)
 	cfg.save(SAVE_PATH)
 
 
@@ -97,6 +153,8 @@ func _process(delta: float) -> void:
 	queue_redraw()
 
 
+# --- Drawing ----------------------------------------------------------------
+
 func _draw() -> void:
 	var s := size
 	var font := get_theme_default_font()
@@ -109,8 +167,8 @@ func _draw() -> void:
 			HORIZONTAL_ALIGNMENT_CENTER, s.x, 32, Color(0.7, 0.7, 0.7))
 		return
 
-	var subs := Subs.list()
-	var sub: Dictionary = subs[selected]
+	var sub := current_sub()
+	var col: Color = sub.color
 
 	draw_string(font, Vector2(40, 80), "GARAGE", HORIZONTAL_ALIGNMENT_LEFT, -1, 52,
 		Color(0.8, 0.9, 1.0))
@@ -118,35 +176,69 @@ func _draw() -> void:
 	# Big preview, gently bobbing, on a lit floor pad.
 	var pc := Vector2(s.x * 0.25, s.y * 0.42)
 	draw_circle(pc, 175.0, Color(0.06, 0.18, 0.27))
-	draw_arc(pc, 175.0, 0.0, TAU, 64, Color(sub.color, 0.5), 3.0)
+	draw_arc(pc, 175.0, 0.0, TAU, 64, Color(col, 0.5), 3.0)
 	var bob := Vector2(0, sin(_time * 1.6) * 6.0)
-	Subs.draw_sub(self, sub, pc + bob, -0.35 + sin(_time * 0.8) * 0.12, 2.8, _time * 8.0)
+	Subs.draw_sub(self, sub, pc + bob, -0.35 + sin(_time * 0.8) * 0.12, 2.6, _time * 8.0)
 
-	# Name, description and stats.
-	var x := s.x * 0.48
+	var x := _col_x()
 	var col_w := s.x - x - 40
-	draw_string(font, Vector2(x, 170), sub.name, HORIZONTAL_ALIGNMENT_LEFT, -1, 56, sub.color)
-	draw_multiline_string(font, Vector2(x, 215), sub.desc, HORIZONTAL_ALIGNMENT_LEFT,
-		col_w, 26, -1, Color(0.8, 0.85, 0.9))
-	var y := 300.0
+	var y := 270.0
+	var step := 44.0
+	if _is_custom():
+		draw_string(font, Vector2(x, 150), "Custom", HORIZONTAL_ALIGNMENT_LEFT, -1, 52, col)
+		var rows := _picker_rects()
+		for i in 3:
+			var kind: String = Subs.PART_KINDS[i]
+			var part: Dictionary = Subs.parts(kind)[int(custom[i])]
+			var l: Rect2 = rows[i][0]
+			var r: Rect2 = rows[i][1]
+			var pcol: Color = part.color
+			draw_string(font, Vector2(x, l.position.y + 38), PART_LABELS[i], HORIZONTAL_ALIGNMENT_LEFT,
+				-1, 28, Color(0.75, 0.8, 0.85))
+			for rr in [l, r]:
+				draw_rect(rr, Color(1, 1, 1, 0.1))
+				draw_rect(rr, Color(1, 1, 1, 0.3), false, 2.0)
+			_arrow(l.get_center(), -1.0)
+			_arrow(r.get_center(), 1.0)
+			draw_rect(Rect2(l.end.x + 8, l.position.y, r.position.x - l.end.x - 16, l.size.y),
+				Color(pcol, 0.2))
+			draw_string(font, Vector2(l.end.x, l.position.y + 38), part.name,
+				HORIZONTAL_ALIGNMENT_CENTER, r.position.x - l.end.x, 30, pcol)
+		y = 380.0
+		step = 38.0
+	else:
+		var preset: Dictionary = Subs.PRESETS[selected]
+		draw_string(font, Vector2(x, 150), preset.name, HORIZONTAL_ALIGNMENT_LEFT, -1, 52, col)
+		draw_multiline_string(font, Vector2(x, 195), preset.desc, HORIZONTAL_ALIGNMENT_LEFT,
+			col_w, 26, -1, Color(0.8, 0.85, 0.9))
+
+	# Stats.
 	var bar_x := x + 190
 	var bar_w := minf(col_w - 190, 360.0)
 	for st in Subs.stats(sub):
 		draw_string(font, Vector2(x, y + 24), st[0], HORIZONTAL_ALIGNMENT_LEFT, -1, 26,
 			Color(0.75, 0.8, 0.85))
 		draw_rect(Rect2(bar_x, y + 4, bar_w, 24), Color(1, 1, 1, 0.1))
-		draw_rect(Rect2(bar_x, y + 4, bar_w * float(st[1]), 24), sub.color)
-		y += 46
+		draw_rect(Rect2(bar_x, y + 4, bar_w * float(st[1]), 24), col)
+		y += step
 
-	# Cards to pick from.
+	# Cards: presets, then Custom.
 	var rects := _card_rects()
 	for i in rects.size():
 		var r := rects[i]
-		var c: Color = subs[i].color
+		var csub := Subs.build(_parts_of(i))
+		var c: Color = csub.color
 		var on := i == selected
 		draw_rect(r, Color(c, 0.22) if on else Color(1, 1, 1, 0.05))
 		draw_rect(r, c if on else Color(1, 1, 1, 0.25), false, 4.0 if on else 2.0)
-		Subs.draw_sub(self, subs[i], r.position + Vector2(r.size.x * 0.5, 60), 0.0, 1.3,
+		Subs.draw_sub(self, csub, r.position + Vector2(r.size.x * 0.5, 55), 0.0, 1.1,
 			_time * 6.0 if on else 0.6)
-		draw_string(font, Vector2(r.position.x, r.end.y - 18), subs[i].name,
-			HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 28, Color.WHITE if on else Color(0.75, 0.75, 0.75))
+		var label: String = "Custom" if i == Subs.PRESETS.size() else Subs.PRESETS[i].name
+		draw_string(font, Vector2(r.position.x, r.end.y - 16), label,
+			HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 26, Color.WHITE if on else Color(0.75, 0.75, 0.75))
+
+
+func _arrow(c: Vector2, dir: float) -> void:
+	draw_colored_polygon(PackedVector2Array([
+		c + Vector2(14 * dir, 0), c + Vector2(-10 * dir, -16), c + Vector2(-10 * dir, 16)]),
+		Color(0.85, 0.9, 1.0))
