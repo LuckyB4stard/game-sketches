@@ -310,90 +310,179 @@ func _branch(from: Vector2, ang: float, length: float, depth: int, segs: PackedV
 
 
 # --- Drawing ----------------------------------------------------------------
+# Nothing here is redrawn per frame: everything is baked once into big
+# triangle meshes, one per CHUNK-sized square and layer, so the phone draws
+# a handful of meshes instead of thousands of shapes. Godot skips chunks
+# that are off-screen. Seaweed sways in a tiny vertex shader.
 
-## Everything on the floor that lies under the subs: sand, decoration,
-## rocks. `vis` is the visible world rect; `time` animates the seaweed.
-func draw(ci: CanvasItem, vis: Rect2, time: float) -> void:
+const CHUNK := 1200.0
+const WEED_SHADER := """
+shader_type canvas_item;
+uniform vec2 side;
+// UV.x = distance from the strand's root (px), UV.y = its phase.
+void vertex() {
+	VERTEX += side * sin(TIME * 1.4 + UV.y + UV.x * 0.035) * UV.x * 0.3;
+}
+"""
+
+
+## Triangles with vertex colours (and UVs for the seaweed shader).
+class Mesher:
+	var verts := PackedVector2Array()
+	var cols := PackedColorArray()
+	var uvs := PackedVector2Array()
+
+	func tri(a: Vector2, b: Vector2, c: Vector2, col: Color, ua := Vector2.ZERO, ub := Vector2.ZERO,
+			uc := Vector2.ZERO) -> void:
+		verts.append_array([a, b, c])
+		cols.append_array([col, col, col])
+		uvs.append_array([ua, ub, uc])
+
+	func poly(p: PackedVector2Array, col: Color) -> void:
+		var idx := Geometry2D.triangulate_polygon(p)
+		if idx.is_empty():   # not a simple polygon: fan from the middle
+			var c := Vector2.ZERO
+			for q in p:
+				c += q
+			c /= p.size()
+			for i in p.size():
+				tri(c, p[i], p[(i + 1) % p.size()], col)
+			return
+		for i in range(0, idx.size(), 3):
+			tri(p[idx[i]], p[idx[i + 1]], p[idx[i + 2]], col)
+
+	## A thick line; ua/ub are the UVs at its two ends.
+	func line(a: Vector2, b: Vector2, w: float, col: Color, ua := Vector2.ZERO, ub := Vector2.ZERO) -> void:
+		var d := (b - a).normalized()
+		var n := d.orthogonal() * w * 0.5
+		a -= d * w * 0.4   # overlap a little so joints have no gaps
+		b += d * w * 0.4
+		tri(a + n, b + n, b - n, col, ua, ub, ub)
+		tri(a + n, b - n, a - n, col, ua, ub, ua)
+
+	func polyline(p: PackedVector2Array, w: float, col: Color, closed := false) -> void:
+		for i in p.size() - 1:
+			line(p[i], p[i + 1], w, col)
+		if closed:
+			line(p[p.size() - 1], p[0], w, col)
+
+	func circle(c: Vector2, r: float, col: Color, n := 10) -> void:
+		for i in n:
+			tri(c, c + Vector2.from_angle(i * TAU / n) * r, c + Vector2.from_angle((i + 1) * TAU / n) * r, col)
+
+	func node(z: int) -> MeshInstance2D:
+		var arrays := []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = verts
+		arrays[Mesh.ARRAY_COLOR] = cols
+		arrays[Mesh.ARRAY_TEX_UV] = uvs
+		var mesh := ArrayMesh.new()
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		var mi := MeshInstance2D.new()
+		mi.mesh = mesh
+		mi.z_index = z
+		return mi
+
+
+## Bakes the floor into mesh nodes under `parent`, below everything the
+## parent draws itself (bullets, bubbles, the sensor cone) and the subs.
+func add_meshes(parent: Node) -> void:
+	var floor_l := {}
+	var rock := {}
+	var weed := {}
+	var m: Mesher
+
 	# Rock beyond the edge (the camera can see a bit past it).
 	var out := world.grow(400)
-	for r in [Rect2(out.position, Vector2(out.size.x, 400)), Rect2(out.position.x, world.end.y, out.size.x, 400),
+	m = Mesher.new()
+	for r: Rect2 in [Rect2(out.position, Vector2(out.size.x, 400)), Rect2(out.position.x, world.end.y, out.size.x, 400),
 			Rect2(out.position, Vector2(400, out.size.y)), Rect2(world.end.x, out.position.y, 400, out.size.y)]:
-		if r.intersects(vis):
-			ci.draw_rect(r, ROCK)
+		m.poly(PackedVector2Array([r.position, Vector2(r.end.x, r.position.y), r.end, Vector2(r.position.x, r.end.y)]),
+			ROCK)
+	parent.add_child(m.node(-3))
 
 	for d in _patches:
-		if _seen(d, vis):
-			ci.draw_colored_polygon(d.poly, SAND_LIGHT)
+		_at(floor_l, d.pos).poly(d.poly, SAND_LIGHT)
 	var rip := Color(0.22, 0.28, 0.27, 0.45)
 	for d in _ripples:
-		if _seen(d, vis):
-			for line: PackedVector2Array in d.lines:
-				ci.draw_polyline(line, rip, 2.0)
+		for l: PackedVector2Array in d.lines:
+			_at(floor_l, d.pos).polyline(l, 2.0, rip)
 	for d in _pebbles:
-		if vis.has_point(d.pos):
-			ci.draw_circle(d.pos, d.r, d.col)
+		_at(floor_l, d.pos).circle(d.pos, d.r, d.col, 8)
 	for d in _shells:
-		if vis.has_point(d.pos):
-			_draw_shell(ci, d)
+		m = _at(floor_l, d.pos)
+		var c: Vector2 = d.pos
+		var a: float = d.ang
+		var col: Color = d.col
+		var fan := PackedVector2Array([c])
+		for k in 9:
+			fan.append(c + Vector2.from_angle(a - 1.1 + k * 2.2 / 8.0) * 10.0)
+		m.poly(fan, col)
+		for k in 5:
+			m.line(c, c + Vector2.from_angle(a - 0.9 + k * 1.8 / 4.0) * 9.0, 1.0, col.darkened(0.3))
 	for d in _stars:
-		if _seen(d, vis):
-			ci.draw_colored_polygon(d.poly, d.col)
-			ci.draw_circle(d.pos, d.r * 0.3, Color(d.col, 1.0).lightened(0.2))
+		_at(floor_l, d.pos).poly(d.poly, d.col)
+		_at(floor_l, d.pos).circle(d.pos, d.r * 0.3, Color(d.col, 1.0).lightened(0.2), 8)
 
-	# Rocks: soft shadow, body, lighter top, dark outline.
-	for i in near(vis):
+	# Rocks: soft shadow (on the floor layer, so it never covers a rock),
+	# body, lighter top, dark outline.
+	for i in rocks.size():
 		var poly := rocks[i]
+		var c := boxes[i].get_center()
 		var shadow := PackedVector2Array()
 		for p in poly:
 			shadow.append(p + Vector2(10, 14))
-		ci.draw_colored_polygon(shadow, Color(0, 0, 0, 0.22))
-	for i in near(vis):
-		ci.draw_colored_polygon(rocks[i], _rock_cols[i])
-		ci.draw_colored_polygon(_tops[i], Color(ROCK_LIGHT, 0.55))
-		var closed := rocks[i].duplicate()
-		closed.append(rocks[i][0])
-		ci.draw_polyline(closed, ROCK_EDGE, 3.0)
+		_at(floor_l, c).poly(shadow, Color(0, 0, 0, 0.22))
+		m = _at(rock, c)
+		m.poly(poly, _rock_cols[i])
+		m.poly(_tops[i], Color(ROCK_LIGHT, 0.55))
+		m.polyline(poly, 3.0, ROCK_EDGE, true)
 
 	for d in _corals:
-		if _seen(d, vis):
-			var c: Color = d.col
-			ci.draw_multiline(d.segs, c.darkened(0.25), 5.0)
-			for t in d.tips:
-				ci.draw_circle(t, 3.5, c)
+		m = _at(rock, d.pos)
+		var c: Color = d.col
+		var segs: PackedVector2Array = d.segs
+		for k in range(0, segs.size(), 2):
+			m.line(segs[k], segs[k + 1], 5.0, c.darkened(0.25))
+		for t in d.tips:
+			m.circle(t, 3.5, c, 8)
+
+	# Seaweed: UV carries distance along the strand and its phase.
 	for d in _weeds:
-		if _seen(d, vis):
-			_draw_weed(ci, d, time)
-
-
-func _seen(d: Dictionary, vis: Rect2) -> bool:
-	var r: float = d.r
-	return vis.grow(r).has_point(d.pos)
-
-
-## Seaweed strands lying on the floor, swaying with the current.
-func _draw_weed(ci: CanvasItem, d: Dictionary, time: float) -> void:
-	var col: Color = d.col
-	for s: Dictionary in d.strands:
-		var pts := PackedVector2Array()
+		m = _at(weed, d.pos)
+		var col: Color = d.col
 		var base: Vector2 = d.pos
-		var dir: float = s.dir
-		var length: float = s.len
-		for j in 7:
-			var f := j / 6.0
-			var bend := sin(time * 1.4 + s.phase + f * 2.5) * 0.5 * f
-			pts.append(base + Vector2.from_angle(dir + bend) * length * f)
-		ci.draw_polyline(pts, col.darkened(0.3), 7.0)
-		ci.draw_polyline(pts, col, 4.0)
-	ci.draw_circle(d.pos, 6.0, col.darkened(0.4))
+		for s: Dictionary in d.strands:
+			var dir := Vector2.from_angle(s.dir)
+			var length: float = s.len
+			var ph: float = s.phase
+			for pass_i in 2:
+				var w := 7.0 if pass_i == 0 else 4.0
+				var cc := col.darkened(0.3) if pass_i == 0 else col
+				for j in 4:
+					var f0 := j / 4.0
+					var f1 := (j + 1) / 4.0
+					m.line(base + dir * length * f0, base + dir * length * f1, w, cc,
+						Vector2(length * f0, ph), Vector2(length * f1, ph))
+		m.circle(base, 6.0, col.darkened(0.4), 8)
+
+	for key in floor_l:
+		parent.add_child(floor_l[key].node(-3))
+	for key in rock:
+		parent.add_child(rock[key].node(-2))
+	var mat := ShaderMaterial.new()
+	mat.shader = Shader.new()
+	mat.shader.code = WEED_SHADER
+	mat.set_shader_parameter("side", Vector2.from_angle(CURRENT).orthogonal())
+	for key in weed:
+		var node: MeshInstance2D = weed[key].node(-1)
+		node.material = mat
+		parent.add_child(node)
 
 
-func _draw_shell(ci: CanvasItem, d: Dictionary) -> void:
-	var c: Vector2 = d.pos
-	var a: float = d.ang
-	var col: Color = d.col
-	var fan := PackedVector2Array([c])
-	for k in 9:
-		fan.append(c + Vector2.from_angle(a - 1.1 + k * 2.2 / 8.0) * 10.0)
-	ci.draw_colored_polygon(fan, col)
-	for k in 5:
-		ci.draw_line(c, c + Vector2.from_angle(a - 0.9 + k * 1.8 / 4.0) * 9.0, col.darkened(0.3), 1.0)
+## The chunk's mesher (in layer dict `layer`) for something at `p`.
+func _at(layer: Dictionary, p: Vector2) -> Mesher:
+	var key := Vector2i(floori(p.x / CHUNK), floori(p.y / CHUNK))
+	if not layer.has(key):
+		layer[key] = Mesher.new()
+	return layer[key]

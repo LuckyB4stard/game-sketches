@@ -33,7 +33,6 @@ var start_parts: Array = [0, 0, 0, 0]
 var inventory: Array[Dictionary] = []   # {kind, index, hp}
 
 var seabed := SeabedScript.new()
-var _time := 0.0
 var bullets: Array[Dictionary] = []   # pos, vel, life, size, dmg, enemy (bool)
 var sparks: Array[Dictionary] = []    # pos, vel, life
 var bubbles: Array[Dictionary] = []   # pos, vel, life, r
@@ -70,6 +69,7 @@ func _ready() -> void:
 	RenderingServer.set_default_clear_color(SeabedScript.SAND)
 	seabed.generate(WORLD, WORLD.get_center(), 300.0)
 	seabed.add_bodies(self)
+	seabed.add_meshes(self)
 
 	var ui := CanvasLayer.new()
 	add_child(ui)
@@ -199,7 +199,6 @@ func _exit_tree() -> void:
 
 func _process(delta: float) -> void:
 	_fps_label.text = "%d fps" % Engine.get_frames_per_second()
-	_time += delta
 	if _menu_confirm > 0.0:
 		_menu_confirm -= delta
 		if _menu_confirm <= 0.0:
@@ -418,7 +417,6 @@ func _draw() -> void:
 	var center := get_viewport().get_camera_2d().get_screen_center_position() if get_viewport().get_camera_2d() else ship.position
 	var vis := Rect2(center - view * 0.5, view).grow(60)
 
-	seabed.draw(self, vis, _time)
 
 	# Sensor cone, stopped by walls. Brighter while armed, red when it sees an enemy.
 	if sunk_time < 0.0 and sensor_ends.size() == SENSOR_RAYS:
