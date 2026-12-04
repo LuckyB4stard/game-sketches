@@ -1,6 +1,6 @@
 extends "res://ship.gd"
 
-## An enemy sub: roams peacefully until shot, then chases the player and
+## An enemy (a sea creature, see subs.gd CREATURES): roams peacefully until shot, then chases the player and
 ## fires back for CHASE_TIME seconds (each hit restarts the timer).
 ## It is its own pilot: it fills move_vec / aim_vec for ship.gd.
 ## Set its parts with set_parts() before adding it.
@@ -22,7 +22,7 @@ var move_vec := Vector2.ZERO
 var aim_vec := Vector2.ZERO
 var portrait := false
 
-var preset := 0                # which preset it is (for respawning)
+var preset := 0                # index into Subs.CREATURES (for respawning)
 var angry := 0.0               # seconds of chasing left
 var fire_timer := 0.0
 var _waypoint := Vector2.ZERO
@@ -168,7 +168,7 @@ func _new_waypoint() -> void:
 
 func _draw() -> void:
 	super._draw()
-	# Faint red ring marks every enemy (they can look just like your sub).
+	# Faint red ring marks every enemy.
 	var r := float(sub.radius) + 14.0
 	draw_arc(Vector2.ZERO, r, 0.0, TAU, 40, Color(1.0, 0.3, 0.25, 0.3), 2.0)
 	if angry > 0.0:

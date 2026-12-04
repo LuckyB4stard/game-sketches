@@ -1,9 +1,10 @@
 extends Node2D
 
-## The dive: a cave with rock walls and one enemy sub of each preset. They
-## roam until shot, then fight back for a few seconds. Torpedoes damage the
+## The dive: the ocean floor (seabed.gd: sand, rocks, seaweed, coral) with
+## sea creatures (subs.gd CREATURES: a few piranhas, one angler). They roam
+## until shot, then fight back for a few seconds. Torpedoes damage the
 ## part they hit; a sub whose hull reaches 0 sinks. Sunk enemies drop all
-## their parts into your inventory (and a new one of that preset arrives
+## their parts into your inventory (and a new one of that kind arrives
 ## later). Swap parts in the Garage (pauses the dive). If you sink,
 ## `died` is emitted and main.gd returns to the menu; the Menu button
 ## (tap twice to confirm) emits `left` and does the same.
@@ -18,19 +19,21 @@ const EnemyScript = preload("res://enemy.gd")
 const ControlsScript = preload("res://controls.gd")
 const GarageScript = preload("res://garage.gd")
 const Subs = preload("res://subs.gd")
+const SeabedScript = preload("res://seabed.gd")
 const UI = preload("res://ui.gd")
 
-const WORLD := Rect2(0, 0, 3200, 2400)
-const WALL := 80.0
+const WORLD := Rect2(0, 0, 4800, 3600)
 const BULLET_LIFE := 2.4   # torpedoes are slow (subs.gd BULLET_SCALE): same range as before
 const SENSOR_RAYS := 17
 const RESPAWN_TIME := 20.0     # seconds until a sunk enemy's replacement arrives
+const CREATURE_SPAWNS := [0, 0, 0, 1]   # subs.gd CREATURES: three piranhas, one angler
 const SINK_DELAY := 2.0        # seconds from sinking to the menu
 
 var start_parts: Array = [0, 0, 0, 0]
 var inventory: Array[Dictionary] = []   # {kind, index, hp}
 
-var walls: Array[Rect2] = []
+var seabed := SeabedScript.new()
+var _time := 0.0
 var bullets: Array[Dictionary] = []   # pos, vel, life, size, dmg, enemy (bool)
 var sparks: Array[Dictionary] = []    # pos, vel, life
 var bubbles: Array[Dictionary] = []   # pos, vel, life, r
@@ -64,8 +67,9 @@ var sub: Dictionary:
 
 func _ready() -> void:
 	# The clear colour is the water, so no full-screen rectangle is drawn.
-	RenderingServer.set_default_clear_color(Color(0.03, 0.12, 0.2))
-	_build_walls()
+	RenderingServer.set_default_clear_color(SeabedScript.SAND)
+	seabed.generate(WORLD, WORLD.get_center(), 300.0)
+	seabed.add_bodies(self)
 
 	var ui := CanvasLayer.new()
 	add_child(ui)
@@ -78,7 +82,7 @@ func _ready() -> void:
 	ship.position = WORLD.get_center()
 	add_child(ship)
 
-	for i in Subs.PRESETS.size():
+	for i in CREATURE_SPAWNS:
 		_spawn_enemy(i, 700.0)
 
 	var cam := Camera2D.new()
@@ -116,35 +120,11 @@ func _on_menu_pressed() -> void:
 		_menu_button.text = "Leave dive?"
 
 
-func _build_walls() -> void:
-	var w := WORLD.size.x
-	var h := WORLD.size.y
-	walls = [
-		Rect2(0, 0, w, WALL), Rect2(0, h - WALL, w, WALL),
-		Rect2(0, 0, WALL, h), Rect2(w - WALL, 0, WALL, h),
-		Rect2(500, 400, 420, 120), Rect2(1150, 250, 120, 480),
-		Rect2(2100, 380, 520, 150), Rect2(2650, 800, 140, 620),
-		Rect2(420, 1100, 160, 720), Rect2(900, 1750, 620, 140),
-		Rect2(1950, 1650, 160, 500), Rect2(2350, 1950, 520, 140),
-		Rect2(1300, 860, 260, 90), Rect2(1850, 1120, 90, 260),
-		Rect2(800, 900, 90, 90), Rect2(2200, 1000, 110, 110),
-	]
-	for r in walls:
-		var body := StaticBody2D.new()
-		body.position = r.get_center()
-		var shape := CollisionShape2D.new()
-		var rect := RectangleShape2D.new()
-		rect.size = r.size
-		shape.shape = rect
-		body.add_child(shape)
-		add_child(body)
-
-
 func _spawn_enemy(preset: int, min_from_player: float) -> void:
 	var e := EnemyScript.new()
 	e.game = self
 	e.preset = preset
-	e.set_parts(Subs.PRESETS[preset].parts)
+	e.set_parts(Subs.CREATURES[preset].parts)
 	e.position = random_free_point(min_from_player)
 	e.rotation = randf() * TAU
 	add_child(e)
@@ -155,24 +135,15 @@ func _spawn_enemy(preset: int, min_from_player: float) -> void:
 func random_free_point(min_from_player: float) -> Vector2:
 	var p := WORLD.get_center()
 	for attempt in 50:
-		p = Vector2(randf_range(WALL + 120, WORLD.size.x - WALL - 120),
-			randf_range(WALL + 120, WORLD.size.y - WALL - 120))
-		var clear := true
-		for r in walls:
-			if r.grow(90).has_point(p):
-				clear = false
-				break
-		if clear and (ship == null or p.distance_to(ship.position) >= min_from_player):
+		p = Vector2(randf_range(200, WORLD.size.x - 200), randf_range(200, WORLD.size.y - 200))
+		if not seabed.near_rock(p, 90.0) and (ship == null or p.distance_to(ship.position) >= min_from_player):
 			return p
 	return p
 
 
 ## How far a ray from `o` along unit `d` gets before rock, capped at `max_len`.
 func ray_dist(o: Vector2, d: Vector2, max_len: float) -> float:
-	var t := max_len
-	for r in walls:
-		t = minf(t, _ray_rect(o, d, r))
-	return t
+	return seabed.ray_dist(o, d, max_len)
 
 
 ## Fires all of `shooter`'s guns (unless they're broken).
@@ -193,10 +164,7 @@ func fire(shooter: CharacterBody2D, from_enemy: bool) -> void:
 
 
 func _hits_wall(p: Vector2) -> bool:
-	for r in walls:
-		if r.has_point(p):
-			return true
-	return not WORLD.has_point(p)
+	return seabed.is_rock(p)
 
 
 # --- Garage -----------------------------------------------------------------
@@ -231,6 +199,7 @@ func _exit_tree() -> void:
 
 func _process(delta: float) -> void:
 	_fps_label.text = "%d fps" % Engine.get_frames_per_second()
+	_time += delta
 	if _menu_confirm > 0.0:
 		_menu_confirm -= delta
 		if _menu_confirm <= 0.0:
@@ -335,7 +304,7 @@ func _make_bubbles(delta: float) -> void:
 			continue
 		var d := Vector2.from_angle(s.rotation)
 		bubbles.append({
-			"pos": s.position - d * 44.0 + Vector2(randf_range(-6, 6), randf_range(-6, 6)),
+			"pos": s.position + d * float(s.sub.rear) + Vector2(randf_range(-6, 6), randf_range(-6, 6)),
 			"vel": -d * (40.0 + s.thrust * 80.0) + Vector2(randf_range(-15, 15), randf_range(-15, 15)),
 			"life": randf_range(0.6, 1.2),
 			"r": randf_range(2.0, 5.0),
@@ -350,7 +319,7 @@ func _kill(e: CharacterBody2D) -> void:
 		inventory.append({"kind": k, "index": idx, "hp": Subs.max_hp(k, idx)})
 	_explode(e.position, e.sub.color)
 	popups.append({"pos": e.position + Vector2(0, -40), "life": 2.0, "color": Color(0.6, 1.0, 0.6),
-		"text": "+4 parts (%s)" % Subs.PRESETS[e.preset].name})
+		"text": "+4 parts (%s)" % Subs.CREATURES[e.preset].name})
 	respawns.append({"preset": e.preset, "time": RESPAWN_TIME})
 	enemies.erase(e)
 	e.queue_free()
@@ -409,30 +378,6 @@ func _scan() -> void:
 	locked = not sensor_hits.is_empty()
 
 
-## Distance along ray (o, unit d) to rect r, or INF if it misses.
-func _ray_rect(o: Vector2, d: Vector2, r: Rect2) -> float:
-	var tmin := -INF
-	var tmax := INF
-	for axis in 2:
-		var oa := o[axis]
-		var da := d[axis]
-		var lo := r.position[axis]
-		var hi := r.end[axis]
-		if absf(da) < 0.000001:
-			if oa < lo or oa > hi:
-				return INF
-		else:
-			var t1 := (lo - oa) / da
-			var t2 := (hi - oa) / da
-			tmin = maxf(tmin, minf(t1, t2))
-			tmax = minf(tmax, maxf(t1, t2))
-			if tmin > tmax:
-				return INF
-	if tmax < 0.0:
-		return INF
-	return maxf(tmin, 0.0)
-
-
 ## Distance along ray (o, unit d) to a circle, or INF if it misses.
 func _ray_circle(o: Vector2, d: Vector2, c: Vector2, r: float) -> float:
 	var oc := c - o
@@ -473,22 +418,7 @@ func _draw() -> void:
 	var center := get_viewport().get_camera_2d().get_screen_center_position() if get_viewport().get_camera_2d() else ship.position
 	var vis := Rect2(center - view * 0.5, view).grow(60)
 
-	# Rock beyond the cave edge (the camera can see a bit past it).
-	for r in [Rect2(-400, -400, WORLD.size.x + 800, 400), Rect2(-400, WORLD.size.y, WORLD.size.x + 800, 400),
-			Rect2(-400, 0, 400, WORLD.size.y), Rect2(WORLD.size.x, 0, 400, WORLD.size.y)]:
-		if r.intersects(vis):
-			draw_rect(r, Color(0.1, 0.22, 0.24))
-
-	# Drifting specks fixed to the world, so movement is easy to see.
-	var step := 150.0
-	var gx0 := int(floor(vis.position.x / step))
-	var gy0 := int(floor(vis.position.y / step))
-	for gx in range(gx0, int(ceil(vis.end.x / step)) + 1):
-		for gy in range(gy0, int(ceil(vis.end.y / step)) + 1):
-			var hsh := absi(hash(Vector2i(gx, gy)))
-			var off := Vector2(float(hsh % 90), float((hsh / 90) % 90))
-			var r := 1.5 + float((hsh / 8100) % 3)
-			draw_circle(Vector2(gx, gy) * step + off, r, Color(0.5, 0.75, 0.85, 0.18))
+	seabed.draw(self, vis, _time)
 
 	# Sensor cone, stopped by walls. Brighter while armed, red when it sees an enemy.
 	if sunk_time < 0.0 and sensor_ends.size() == SENSOR_RAYS:
@@ -500,13 +430,6 @@ func _draw() -> void:
 		for i in SENSOR_RAYS - 1:
 			draw_primitive(PackedVector2Array([sensor_origin, sensor_ends[i], sensor_ends[i + 1]]),
 				cols, PackedVector2Array())
-
-	# Rock walls.
-	for w in walls:
-		if not w.intersects(vis):
-			continue
-		draw_rect(w, Color(0.13, 0.28, 0.3))
-		draw_rect(w, Color(0.35, 0.6, 0.55), false, 3.0)
 
 	for b in bubbles:
 		draw_arc(b.pos, b.r, 0.0, TAU, 8, Color(0.75, 0.9, 1.0, clampf(b.life, 0.0, 0.6)), 1.5)

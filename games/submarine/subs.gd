@@ -10,6 +10,10 @@ extends RefCounted
 ##               sub fires by itself whenever an enemy is inside the cone
 ##               (rock blocks the cone, so it can't see through walls).
 ## Every part has its own HP ("hp" = max). Guns also have "dmg" per torpedo.
+## Sea creatures (enemies) are built from the same four kinds of part:
+## their bodies have eyes instead of a tower, "tail" thrusters wag a tail
+## fin instead of spinning propellers, "teeth" guns are a toothed mouth and
+## a "lure" sensor dangles a glowing bulb. Every part fits every hull.
 ## Presets are the original four subs. build() turns part indices
 ## [body, thruster, guns, sensor] into the flat dictionary that ship.gd /
 ## game.gd use.
@@ -33,6 +37,13 @@ const PRESETS := [
 	{"name": "Dart", "desc": "Fastest and sharpest turner. Rapid tiny shots, long thin sensor, bad in reverse.", "parts": [1, 1, 1, 1]},
 	{"name": "Hammer", "desc": "Slow, heavy tank. Huge slow torpedoes, short but very wide sensor.", "parts": [2, 2, 2, 2]},
 	{"name": "Twin", "desc": "Two hulls, two launchers. Fires pairs, steady in every direction.", "parts": [3, 3, 3, 3]},
+]
+
+
+# The cave's creatures (game.gd spawns them). parts: indices as above.
+const CREATURES := [
+	{"name": "Piranha", "parts": [4, 4, 4, 4]},
+	{"name": "Angler", "parts": [5, 5, 5, 5]},
 ]
 
 
@@ -97,6 +108,23 @@ static func _init_parts() -> void:
 				_pod(-15.0), _pod(15.0)],
 			"tower": Vector3(-3, 0, 9), "window": Vector3(-3, 0, 5),
 		},
+		{
+			"name": "Piranha", "color": Color(0.6, 0.66, 0.76),
+			"hp": 50.0, "drag": 2.8, "turn": 9.0, "radius": 15.0,
+			"nose": 24.0, "rear": -18.0, "half": 10.0,
+			"hulls": [_oval(24.0, -18.0, 10.0, 0.35)],
+			"tower": Vector3.ZERO, "window": Vector3(14, 6, 3), "eyes": true,
+			"spots": [Vector3(-2, 0, 4), Vector3(6, 0, 3)],
+		},
+		{
+			"name": "Angler", "color": Color(0.46, 0.33, 0.4),
+			"hp": 400.0, "drag": 2.2, "turn": 2.2, "radius": 46.0,
+			"nose": 56.0, "rear": -46.0, "half": 40.0,
+			"hulls": [_oval(56.0, -46.0, 40.0, 0.2)],
+			"tower": Vector3.ZERO, "window": Vector3(28, 27, 5), "eyes": true,
+			"spots": [Vector3(-10, -18, 7), Vector3(-22, 12, 9), Vector3(4, 16, 6), Vector3(-30, -6, 5),
+				Vector3(10, -24, 5)],
+		},
 	]
 	# Fin points: x relative to the body's rear, y relative to its half-width
 	# (0 = hull edge, negative = further out). Props: x from the rear;
@@ -126,6 +154,22 @@ static func _init_parts() -> void:
 			"fin": PackedVector2Array([Vector2(19, 0), Vector2(5, -12), Vector2(-3, -9), Vector2(3, 0)]),
 			"props": [Vector2(-3, -1), Vector2(-3, 1)], "prop_len": 9.0,
 		},
+		{
+			"name": "Piranha", "color": Color(0.9, 0.35, 0.3),
+			"hp": 30.0, "accel": 1400.0, "backward": 0.3,
+			"fin": PackedVector2Array([Vector2(26, 0), Vector2(18, -8), Vector2(12, -7), Vector2(16, 1)]),
+			"props": [], "prop_len": 0.0,
+			"tail": PackedVector2Array([Vector2(3, 0), Vector2(-6, -4), Vector2(-17, -12), Vector2(-12, 0),
+				Vector2(-17, 12), Vector2(-6, 4)]),
+		},
+		{
+			"name": "Angler", "color": Color(0.55, 0.38, 0.45),
+			"hp": 150.0, "accel": 700.0, "backward": 0.5,
+			"fin": PackedVector2Array([Vector2(62, 0), Vector2(46, -16), Vector2(32, -13), Vector2(40, 2)]),
+			"props": [], "prop_len": 0.0,
+			"tail": PackedVector2Array([Vector2(6, -10), Vector2(-14, -16), Vector2(-34, -26), Vector2(-28, 0),
+				Vector2(-34, 26), Vector2(-14, 16), Vector2(6, 10)]),
+		},
 	]
 	# Barrels: x of the muzzle past the body's nose, y as spread (see above).
 	_guns = [
@@ -149,6 +193,16 @@ static func _init_parts() -> void:
 			"hp": 60.0, "dmg": 8.0, "fire_delay": 0.2, "bullet_speed": 1050.0, "bullet_size": 0.9,
 			"barrels": [Vector2(8, -1), Vector2(8, 1)], "width": 5.0,
 		},
+		{
+			"name": "Piranha", "color": Color(0.95, 0.92, 0.85),
+			"hp": 25.0, "dmg": 4.0, "fire_delay": 0.25, "bullet_speed": 900.0, "bullet_size": 0.6,
+			"barrels": [Vector2(4, 0)], "width": 3.0, "teeth": 4, "tooth": 5.0,
+		},
+		{
+			"name": "Angler", "color": Color(0.9, 0.88, 0.75),
+			"hp": 140.0, "dmg": 50.0, "fire_delay": 0.9, "bullet_speed": 650.0, "bullet_size": 2.6,
+			"barrels": [Vector2(6, 0)], "width": 4.0, "teeth": 9, "tooth": 11.0,
+		},
 	]
 
 	# Sensor cone: range in px, half-angle in radians. Its colour lights the
@@ -158,7 +212,24 @@ static func _init_parts() -> void:
 		{"name": "Needle", "color": Color(0.6, 0.95, 1.0), "range": 540.0, "half": 0.11, "hp": 30.0},
 		{"name": "Flood", "color": Color(1.0, 0.7, 0.55), "range": 210.0, "half": 0.75, "hp": 70.0},
 		{"name": "Fan", "color": Color(0.7, 1.0, 0.65), "range": 400.0, "half": 0.24, "hp": 50.0},
+		{"name": "Piranha", "color": Color(1.0, 0.85, 0.3), "range": 260.0, "half": 0.5, "hp": 25.0},
+		{"name": "Angler", "color": Color(0.55, 1.0, 0.85), "range": 600.0, "half": 0.3, "hp": 80.0,
+			"lure": true},
 	]
+
+
+## A fish-shaped outline from nose to rear, `half` wide; `point` (0..1)
+## makes the tail end narrower than the head.
+static func _oval(nose: float, rear: float, half: float, point: float) -> PackedVector2Array:
+	var pts := PackedVector2Array()
+	var cx := (nose + rear) * 0.5
+	var rx := (nose - rear) * 0.5
+	for i in 24:
+		var a := i * TAU / 24.0
+		var x := cos(a)
+		var y := sin(a) * half * (1.0 - point * (1.0 - x) * 0.5)
+		pts.append(Vector2(cx + x * rx, y))
+	return pts
 
 
 static func _pod(y: float) -> PackedVector2Array:
@@ -185,6 +256,9 @@ static func build(p: Array) -> Dictionary:
 	var props: Array[Vector2] = []
 	for q: Vector2 in t.props:
 		props.append(Vector2(rear + q.x, q.y * spread))
+	var tail := PackedVector2Array()
+	for q: Vector2 in t.get("tail", PackedVector2Array()):
+		tail.append(Vector2(rear + q.x, q.y))
 	var guns: Array[Vector2] = []
 	for q: Vector2 in g.barrels:
 		guns.append(Vector2(nose + q.x, q.y * spread))
@@ -197,7 +271,9 @@ static func build(p: Array) -> Dictionary:
 		"broken": [false, false, false, false],   # set by ship.gd as parts break
 		"hulls": b.hulls, "tower": b.tower, "window": b.window,
 		"fin": fin, "props": props, "prop_len": t.prop_len,
-		"guns": guns, "gun_width": g.width,
+		"guns": guns, "gun_width": g.width, "teeth": int(g.get("teeth", 0)), "tooth": float(g.get("tooth", 0.0)),
+		"tail": tail, "eyes": b.get("eyes", false), "spots": b.get("spots", []),
+		"half": half, "lure": sn.get("lure", false),
 		"sensor_color": sn.color, "sensor_range": sn.range, "sensor_half": sn.half,
 	}
 
@@ -225,10 +301,15 @@ static func draw_sub(ci: CanvasItem, sub: Dictionary, at: Vector2, angle: float,
 		_draw_cone(ci, sub, Vector2(sub.nose * 0.6, 0), sub.sensor_range * cone_scale)
 	if all or only == "thruster":
 		_draw_thruster(ci, sub, prop)
-	if all or only == "guns":
+	var mouth: bool = sub.teeth > 0
+	if (all or only == "guns") and not mouth:
 		_draw_guns(ci, sub)
 	if all or only == "body":
 		_draw_body(ci, sub)
+	if (all or only == "guns") and mouth:
+		_draw_mouth(ci, sub)
+	if all and sub.lure:
+		_draw_lure(ci, sub, prop)
 	ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
@@ -267,6 +348,16 @@ static func _draw_thruster(ci: CanvasItem, sub: Dictionary, prop: float) -> void
 			f.append(Vector2(p.x, p.y * s))
 		ci.draw_colored_polygon(f, tcol.darkened(0.2))
 		ci.draw_polyline(_closed(f), tcol.darkened(0.6), 2.0)
+	var tail: PackedVector2Array = sub.tail
+	if not tail.is_empty():
+		# Tail fin wags around where it joins the body.
+		var pivot := Vector2(sub.rear, 0)
+		var wag := sin(prop * 0.35) * 0.35
+		var tp := PackedVector2Array()
+		for p in tail:
+			tp.append(pivot + (p - pivot).rotated(wag))
+		ci.draw_colored_polygon(tp, tcol.darkened(0.1))
+		ci.draw_polyline(_closed(tp), tcol.darkened(0.6), 2.0)
 	var blade: float = sub.prop_len * sin(prop)
 	for p: Vector2 in sub.props:
 		ci.draw_line(p + Vector2(0, -blade), p + Vector2(0, blade), Color(0.7, 0.7, 0.75), 5.0)
@@ -292,13 +383,63 @@ static func _draw_body(ci: CanvasItem, sub: Dictionary) -> void:
 	for h: PackedVector2Array in sub.hulls:
 		ci.draw_colored_polygon(h, col)
 		ci.draw_polyline(_closed(h), dark, 2.5)
+	for sp: Vector3 in sub.spots:
+		ci.draw_circle(Vector2(sp.x, sp.y), sp.z, col.darkened(0.2))
 	var t: Vector3 = sub.tower
-	ci.draw_circle(Vector2(t.x, t.y), t.z, col.darkened(0.25))
-	ci.draw_arc(Vector2(t.x, t.y), t.z, 0.0, TAU, 24, dark, 2.0)
+	if t.z > 0.0:
+		ci.draw_circle(Vector2(t.x, t.y), t.z, col.darkened(0.25))
+		ci.draw_arc(Vector2(t.x, t.y), t.z, 0.0, TAU, 24, dark, 2.0)
 	var w: Vector3 = sub.window
 	if w.z > 0.0:
-		ci.draw_circle(Vector2(w.x, w.y), w.z, _tint(sub, 3, sub.sensor_color))
-		ci.draw_arc(Vector2(w.x, w.y), w.z, 0.0, TAU, 16, dark, 2.0)
+		for side in ([1.0, -1.0] if sub.eyes else [1.0]):
+			var e := Vector2(w.x, w.y * side)
+			ci.draw_circle(e, w.z, _tint(sub, 3, sub.sensor_color))
+			ci.draw_arc(e, w.z, 0.0, TAU, 16, dark, 2.0)
+			if sub.eyes:
+				ci.draw_circle(e + Vector2(w.z * 0.25, 0), w.z * 0.45, Color(0.05, 0.05, 0.08))
+
+
+## A toothed mouth across the nose (drawn over the body). The curve follows
+## an oval nose; teeth point forwards.
+static func _draw_mouth(ci: CanvasItem, sub: Dictionary) -> void:
+	var gcol := _tint(sub, 2, sub.gun_color)
+	var half: float = sub.half
+	var nose: float = sub.nose
+	var depth := (nose - float(sub.rear)) * 0.5
+	var w := maxf(half * 0.75, 5.0)
+	var n: int = sub.teeth
+	var edge := func(y: float) -> float:
+		var f := clampf(y / maxf(half, 1.0), -1.0, 1.0)
+		return nose - depth * (1.0 - sqrt(1.0 - f * f))
+	var line := PackedVector2Array()
+	for i in 13:
+		var y := lerpf(-w, w, i / 12.0)
+		line.append(Vector2(edge.call(y) - 3.0, y))
+	ci.draw_polyline(line, Color(0.1, 0.03, 0.05), sub.gun_width + 1.0)
+	var len: float = sub.tooth
+	var bw := minf(w * 2.0 / n * 0.45, len * 0.5)
+	for i in n:
+		var y := lerpf(-w * 0.9, w * 0.9, (i + 0.5) / n)
+		var x: float = edge.call(y) - 3.0
+		var l := len * (1.0 - 0.4 * absf(y) / w)
+		ci.draw_colored_polygon(PackedVector2Array([Vector2(x, y - bw), Vector2(x + l, y), Vector2(x, y + bw)]),
+			gcol)
+
+
+## The angler's lure: a stalk from the head arching forward to a glowing bulb.
+static func _draw_lure(ci: CanvasItem, sub: Dictionary, prop: float) -> void:
+	var nose: float = sub.nose
+	var c := _tint(sub, 3, sub.sensor_color)
+	var sway := sin(prop * 0.2) * 5.0
+	var pts := PackedVector2Array()
+	for i in 9:
+		var f := i / 8.0
+		pts.append(Vector2(lerpf(nose * 0.2, nose + 22.0, f), sway * f * f - sin(f * PI) * 6.0))
+	ci.draw_polyline(pts, _tint(sub, 0, sub.color).darkened(0.35), 3.0)
+	var bulb := pts[pts.size() - 1]
+	if not sub.broken[3]:
+		ci.draw_circle(bulb, 14.0, Color(c, 0.18))
+	ci.draw_circle(bulb, 6.0, c)
 
 
 ## One part on its own, centred on `c` (for garage tiles and dragging).
@@ -306,14 +447,26 @@ static func draw_part_icon(ci: CanvasItem, kind: int, i: int, c: Vector2, scale:
 	var sub := build([i, i, i, i])   # each part on its own matching body
 	var nose: float = sub.nose
 	var rear: float = sub.rear
+	# Big parts (the angler's) shrink to fit a tile.
+	scale *= minf(1.0, 84.0 / (nose - rear))
 	match kind:
 		0:
 			draw_sub(ci, sub, c - Vector2((nose + rear) * 0.5 * scale, 6), 0.0, scale, 0.6, 0.0, "body")
+		1 when not sub.tail.is_empty():
+			# Centre between the tail tip and the front of the side fins.
+			var lo := INF
+			var hi := -INF
+			for q: Vector2 in sub.tail + sub.fin:
+				lo = minf(lo, q.x)
+				hi = maxf(hi, q.x)
+			var sc := scale * minf(1.0, 80.0 / (hi - lo))
+			draw_sub(ci, sub, c - Vector2((lo + hi) * 0.5 * sc, 6), 0.0, sc, 0.6, 0.0, "thruster")
 		1:   # fins are wide: draw a bit smaller
 			var sc := scale * 0.68
 			draw_sub(ci, sub, c - Vector2((rear + 15) * sc, 8), 0.0, sc, 0.6, 0.0, "thruster")
 		2:
-			draw_sub(ci, sub, c - Vector2((nose - 12) * scale, 6), 0.0, scale, 0.6, 0.0, "guns")
+			var back := 12.0 if sub.teeth == 0 else -2.0
+			draw_sub(ci, sub, c - Vector2((nose - back) * scale, 6), 0.0, scale, 0.6, 0.0, "guns")
 		3:
 			draw_sensor_icon(ci, part(3, i), c - Vector2(sensor_len * 0.5, 6), sensor_len)
 
