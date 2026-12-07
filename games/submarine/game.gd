@@ -31,6 +31,9 @@ const CREATURE_SPAWNS := [0, 0, 0, 1]   # subs.gd CREATURES: three piranhas, one
 const SINK_DELAY := 2.0        # seconds from sinking to the menu
 const BITE_REACH := 10.0       # how close the teeth must get to a hull
 const BITE_KNOCK := 320.0      # how hard a bite shoves its victim
+const SHAKE_MAX := 22.0        # px the camera jumps at full shake
+const SHAKE_DECAY := 1.6       # shake lost per second
+const TRAIL_TIME := 0.25       # a torpedo's trail = where it was this many seconds ago
 
 var start_parts: Array = [0, 0, 0, 0]
 var inventory: Array[Dictionary] = []   # {kind, index, hp}
@@ -43,6 +46,7 @@ var popups: Array[Dictionary] = []    # floating text: pos, text, color, life
 var respawns: Array[Dictionary] = []  # preset, time
 var fire_timer := 0.0
 var bubble_timer := 0.0
+var shake := 0.0                      # 0..1; the camera offset grows with its square
 
 var sensor_origin := Vector2.ZERO
 var sensor_ends := PackedVector2Array()   # where each ray stops (wall, enemy or full range)
@@ -56,6 +60,7 @@ var controls: Control
 var sunk_time := -1.0                     # >= 0 once the player has sunk
 
 var _hud: Control
+var _cam: Camera2D
 var _fps_label: Label
 var _garage_layer: CanvasLayer
 var _died_sent := false
@@ -97,6 +102,7 @@ func _ready() -> void:
 	cam.limit_right = int(WORLD.end.x) + 200
 	cam.limit_bottom = int(WORLD.end.y) + 200
 	ship.add_child(cam)
+	_cam = cam
 
 	# HUD: part health, inventory count, fps.
 	_hud = Control.new()
@@ -177,6 +183,8 @@ func _open_garage() -> void:
 	if _garage_layer or sunk_time >= 0.0:
 		return
 	get_tree().paused = true
+	shake = 0.0
+	_cam.offset = Vector2.ZERO
 	_garage_layer = CanvasLayer.new()
 	_garage_layer.layer = 10
 	_garage_layer.process_mode = Node.PROCESS_MODE_ALWAYS
@@ -240,6 +248,7 @@ func _process(delta: float) -> void:
 
 	_move_bullets(delta)
 	_check_bites()
+	_shake_camera(delta)
 	_make_bubbles(delta)
 	_step(sparks, delta, 4.0)
 	_step(bubbles, delta, 1.5)
@@ -249,6 +258,18 @@ func _process(delta: float) -> void:
 		if popups[i].life <= 0.0:
 			popups.remove_at(i)
 	queue_redraw()
+
+
+## Shake the camera by `amount` (0..1). A bigger shake replaces a smaller
+## one instead of piling up, so rapid fire doesn't turn into a blur.
+func add_shake(amount: float) -> void:
+	shake = clampf(maxf(shake, amount), 0.0, 1.0)
+
+
+func _shake_camera(delta: float) -> void:
+	shake = maxf(shake - SHAKE_DECAY * delta, 0.0)
+	var k := shake * shake * SHAKE_MAX
+	_cam.offset = Vector2(randf_range(-k, k), randf_range(-k, k))
 
 
 ## DASH tapped: burst the way MOVE / ARMED points, or straight ahead if
@@ -283,6 +304,7 @@ func _move_bullets(delta: float) -> void:
 				if sunk_time < 0.0 and b.pos.distance_to(ship.position) < float(sub.radius) + r:
 					hit = true
 					ship.take_hit(b.pos, b.dmg)
+					add_shake(0.25 + float(b.dmg) / 60.0)
 					if ship.is_sunk():
 						_sink()
 			else:
@@ -291,6 +313,7 @@ func _move_bullets(delta: float) -> void:
 						hit = true
 						e.provoke()
 						e.take_hit(b.pos, b.dmg)
+						add_shake(0.12 + float(b.dmg) / 150.0)
 						if e.is_sunk():
 							_kill(e)
 						break
@@ -321,6 +344,11 @@ func _try_bite(biter: CharacterBody2D, victim: CharacterBody2D) -> bool:
 	if m.distance_to(victim.position) > float(victim.sub.radius) + BITE_REACH:
 		return false
 	victim.take_hit(m, biter.sub.dmg)
+	# Getting bitten shakes hard; landing your own bite a little.
+	if victim == ship:
+		add_shake(0.35 + float(biter.sub.dmg) / 60.0)
+	else:
+		add_shake(0.3)
 	victim.velocity += biter.lunge_dir * BITE_KNOCK
 	biter.bite_landed()
 	_burst(m, -biter.lunge_dir * 200.0)
@@ -356,6 +384,7 @@ func _kill(e: CharacterBody2D) -> void:
 		var idx := int(e.parts[k])
 		inventory.append({"kind": k, "index": idx, "hp": Subs.max_hp(k, idx)})
 	_explode(e.position, e.sub.color)
+	add_shake(0.45 + float(e.sub.radius) / 150.0)
 	popups.append({"pos": e.position + Vector2(0, -40), "life": 2.0, "color": Color(0.6, 1.0, 0.6),
 		"text": "+4 parts (%s)" % Subs.CREATURES[e.preset].name})
 	respawns.append({"preset": e.preset, "time": RESPAWN_TIME})
@@ -367,6 +396,7 @@ func _kill(e: CharacterBody2D) -> void:
 func _sink() -> void:
 	sunk_time = 0.0
 	_explode(ship.position, sub.color)
+	add_shake(1.0)
 	ship.visible = false
 	ship.process_mode = Node.PROCESS_MODE_DISABLED
 	ship.collision_layer = 0
@@ -479,11 +509,24 @@ func _draw() -> void:
 	for b in bubbles:
 		draw_arc(b.pos, b.r, 0.0, TAU, 8, Color(0.75, 0.9, 1.0, clampf(b.life, 0.0, 0.6)), 1.5)
 
+	# Torpedoes: fading trail, soft glow (just see-through circles, no real
+	# light) and a bright core.
 	for b in bullets:
-		var d: Vector2 = b.vel.normalized()
+		if not vis.has_point(b.pos):
+			continue
+		var speed: float = b.vel.length()
+		var d: Vector2 = b.vel / maxf(speed, 1.0)
 		var sz: float = b.size
 		var bc := Color(1.0, 0.4, 0.4) if b.enemy else Color(1.0, 0.85, 0.35)
+		# Trail never reaches back past the muzzle.
+		var tl := minf(speed * TRAIL_TIME, (BULLET_LIFE - float(b.life)) * speed)
+		var n := d.orthogonal() * 4.5 * sz
+		draw_polygon(PackedVector2Array([b.pos + n, b.pos - n, b.pos - d * tl]),
+			PackedColorArray([Color(bc, 0.55), Color(bc, 0.55), Color(bc, 0.0)]))
+		draw_circle(b.pos, 15.0 * sz, Color(bc, 0.1))
+		draw_circle(b.pos, 9.0 * sz, Color(bc, 0.22))
 		draw_line(b.pos - d * 12.0 * sz, b.pos + d * 6.0 * sz, bc, 6.0 * sz)
+		draw_line(b.pos - d * 8.0 * sz, b.pos + d * 4.0 * sz, bc.lerp(Color.WHITE, 0.6), 2.5 * sz)
 
 	# Where the sensor touches an enemy.
 	var mark := Color(1.0, 0.4, 0.3, 0.8) if controls.armed else Color(sub.sensor_color, 0.5)
