@@ -2,7 +2,8 @@ extends Node2D
 
 ## The dive: the ocean floor (seabed.gd: sand, rocks, seaweed, coral) with
 ## sea creatures (subs.gd CREATURES: a few piranhas, one angler). They roam
-## until shot, then fight back for a few seconds. Torpedoes damage the
+## until shot, then fight back for a few seconds by lunging and biting
+## (toothed jaws, see ship.gd start_bite()). Torpedoes damage the
 ## part they hit; a sub whose hull reaches 0 sinks. Sunk enemies drop all
 ## their parts into your inventory (and a new one of that kind arrives
 ## later). Swap parts in the Garage (pauses the dive). If you sink,
@@ -28,6 +29,8 @@ const SENSOR_RAYS := 17
 const RESPAWN_TIME := 20.0     # seconds until a sunk enemy's replacement arrives
 const CREATURE_SPAWNS := [0, 0, 0, 1]   # subs.gd CREATURES: three piranhas, one angler
 const SINK_DELAY := 2.0        # seconds from sinking to the menu
+const BITE_REACH := 10.0       # how close the teeth must get to a hull
+const BITE_KNOCK := 320.0      # how hard a bite shoves its victim
 
 var start_parts: Array = [0, 0, 0, 0]
 var inventory: Array[Dictionary] = []   # {kind, index, hp}
@@ -45,6 +48,7 @@ var sensor_origin := Vector2.ZERO
 var sensor_ends := PackedVector2Array()   # where each ray stops (wall, enemy or full range)
 var sensor_hits := PackedVector2Array()   # rays that hit an enemy
 var locked := false                       # an enemy is inside the cone
+var locked_enemy: CharacterBody2D         # the nearest one the cone sees
 
 var ship: CharacterBody2D
 var enemies: Array[CharacterBody2D] = []
@@ -218,8 +222,15 @@ func _process(delta: float) -> void:
 		# Firing: only while ARMED and the sensor sees an enemy.
 		fire_timer = maxf(fire_timer - delta, 0.0)
 		if controls.armed and locked and fire_timer <= 0.0:
-			fire_timer = sub.fire_delay
-			fire(ship, false)
+			if sub.bite.is_empty():
+				fire_timer = sub.fire_delay
+				fire(ship, false)
+			else:
+				# Jaws: lunge once the target is within reach.
+				var to: Vector2 = locked_enemy.position - ship.position
+				var gap: float = to.length() - float(locked_enemy.sub.radius)
+				if gap < float(sub.bite.range) and ship.start_bite(to, locked_enemy):
+					fire_timer = sub.fire_delay
 
 	for i in range(respawns.size() - 1, -1, -1):
 		respawns[i].time -= delta
@@ -228,6 +239,7 @@ func _process(delta: float) -> void:
 			respawns.remove_at(i)
 
 	_move_bullets(delta)
+	_check_bites()
 	_make_bubbles(delta)
 	_step(sparks, delta, 4.0)
 	_step(bubbles, delta, 1.5)
@@ -287,6 +299,33 @@ func _move_bullets(delta: float) -> void:
 			bullets.remove_at(i)
 		elif b.life <= 0.0:
 			bullets.remove_at(i)
+
+
+## Lunging subs bite the first target their teeth touch: enemies bite the
+## player, the player (with jaws fitted) bites enemies.
+func _check_bites() -> void:
+	if sunk_time < 0.0 and ship.lunge_time > 0.0:
+		for e in enemies:
+			if _try_bite(ship, e):
+				e.provoke()
+				if e.is_sunk():
+					_kill(e)
+				break
+	for e in enemies:
+		if sunk_time < 0.0 and e.lunge_time > 0.0 and _try_bite(e, ship) and ship.is_sunk():
+			_sink()
+
+
+func _try_bite(biter: CharacterBody2D, victim: CharacterBody2D) -> bool:
+	var m: Vector2 = biter.mouth_pos()
+	if m.distance_to(victim.position) > float(victim.sub.radius) + BITE_REACH:
+		return false
+	victim.take_hit(m, biter.sub.dmg)
+	victim.velocity += biter.lunge_dir * BITE_KNOCK
+	biter.bite_landed()
+	_burst(m, -biter.lunge_dir * 200.0)
+	_burst(m, biter.lunge_dir.orthogonal() * 200.0)
+	return true
 
 
 ## Bubbles from every sub's propeller, more while thrusting.
@@ -359,6 +398,7 @@ func _scan() -> void:
 	sensor_ends.clear()
 	sensor_hits.clear()
 	locked = false
+	locked_enemy = null
 	if ship.is_broken(3):
 		return
 	var rng: float = sub.sensor_range
@@ -369,11 +409,18 @@ func _scan() -> void:
 		# an enemy counts as a target.
 		var t_wall := ray_dist(sensor_origin, d, rng)
 		var t := t_wall
+		var seen: CharacterBody2D = null
 		for e in enemies:
-			t = minf(t, _ray_circle(sensor_origin, d, e.position, float(e.sub.radius)))
+			var te := _ray_circle(sensor_origin, d, e.position, float(e.sub.radius))
+			if te < t:
+				t = te
+				seen = e
 		sensor_ends.append(sensor_origin + d * t)
-		if t < t_wall:
+		if seen:
 			sensor_hits.append(sensor_origin + d * t)
+			if locked_enemy == null or seen.position.distance_to(sensor_origin) \
+					< locked_enemy.position.distance_to(sensor_origin):
+				locked_enemy = seen
 	locked = not sensor_hits.is_empty()
 
 

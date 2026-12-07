@@ -1,7 +1,9 @@
 extends "res://ship.gd"
 
 ## An enemy (a sea creature, see subs.gd CREATURES): roams peacefully until shot, then chases the player and
-## fires back for CHASE_TIME seconds (each hit restarts the timer).
+## fights back for CHASE_TIME seconds (each hit restarts the timer). With toothed jaws (every creature) it
+## closes in, winds up (mouth gapes, red ring) and lunges to bite, then backs off and circles until its
+## jaws are ready again. Other guns would fire torpedoes.
 ## It is its own pilot: it fills move_vec / aim_vec for ship.gd.
 ## Set its parts with set_parts() before adding it.
 
@@ -14,6 +16,8 @@ const STRAFE_RANGE := 340.0    # chasing: circle the player inside this
 const FIRE_RANGE := 750.0
 const BLIND_FIRE_RANGE := 350.0  # with a broken sensor
 const PERSONAL_SPACE := 130.0  # enemies push apart inside this
+const BLIND_BITE := 0.6        # bite range multiplier with a broken sensor
+const RECOVER_TIME := 0.7      # backing off after a lunge
 
 var game: Node                 # game.gd: walls, player, firing
 
@@ -32,6 +36,7 @@ var _check_pos := Vector2.ZERO
 var _check_time := 0.0
 var _unstick := 0.0
 var _unstick_dir := Vector2.ZERO
+var _recover := 0.0
 
 
 func _ready() -> void:
@@ -65,7 +70,9 @@ func _think(delta: float) -> void:
 	if angry > 0.0:
 		var toward := to_player / maxf(dist, 1.0)
 		var side := toward.orthogonal() * _strafe
-		if dist < KEEP_AWAY:
+		if not sub.bite.is_empty():
+			want = _bite_plan(delta, dist, toward, side)
+		elif dist < KEEP_AWAY:
 			want = -toward * 0.7 + side * 0.7
 		elif dist < STRAFE_RANGE:
 			want = side + toward * 0.2
@@ -76,7 +83,7 @@ func _think(delta: float) -> void:
 		# Fire when roughly facing the player with a clear line.
 		var facing := absf(angle_difference(rotation, to_player.angle())) < 0.3
 		var fire_range := BLIND_FIRE_RANGE if is_broken(3) else FIRE_RANGE
-		if facing and dist < fire_range and fire_timer <= 0.0 and not is_broken(2) \
+		if sub.bite.is_empty() and facing and dist < fire_range and fire_timer <= 0.0 and not is_broken(2) \
 				and game.ray_dist(position, toward, dist) >= dist - 10.0:
 			fire_timer = float(sub.fire_delay) * 1.4
 			game.fire(self, true)
@@ -92,6 +99,9 @@ func _think(delta: float) -> void:
 	# Stuck check: barely moved in the last second -> back out at an angle
 	# and head somewhere else.
 	_check_time += delta
+	if is_biting():
+		_check_time = 0.0
+		_check_pos = position
 	if _check_time > 1.0:
 		if position.distance_to(_check_pos) < 35.0 and _unstick <= 0.0:
 			_unstick = 0.8
@@ -105,6 +115,28 @@ func _think(delta: float) -> void:
 		want = _unstick_dir
 
 	move_vec = want * throttle
+
+
+## Jaws: close in, lunge when in reach and facing the player with a clear
+## line, then back off and circle just outside reach while the jaws recharge.
+func _bite_plan(delta: float, dist: float, toward: Vector2, side: Vector2) -> Vector2:
+	_recover = maxf(_recover - delta, 0.0)
+	var reach := float(sub.bite.range) * (BLIND_BITE if is_broken(3) else 1.0)
+	var gap := dist - float(game.ship.sub.radius)
+	if _recover > 0.0:
+		return -toward * 0.6 + side
+	if fire_timer > 0.0 or is_broken(2):
+		if gap < reach * 1.1:
+			return -toward * 0.5 + side
+		if gap < reach * 1.8:
+			return side + toward * 0.2
+		return toward
+	var facing := absf(angle_difference(rotation, toward.angle())) < 0.35
+	if gap < reach and facing and game.ray_dist(position, toward, dist) >= dist - 10.0 \
+			and start_bite(toward, game.ship):
+		fire_timer = float(sub.fire_delay) * 1.3
+		_recover = float(sub.bite.windup) + LUNGE_TIME + RECOVER_TIME
+	return toward
 
 
 ## Turns `want` away from rock: tries directions fanning out from it and
@@ -171,6 +203,10 @@ func _draw() -> void:
 	# Faint red ring marks every enemy.
 	var r := float(sub.radius) + 14.0
 	draw_arc(Vector2.ZERO, r, 0.0, TAU, 40, Color(1.0, 0.3, 0.25, 0.3), 2.0)
+	if windup > 0.0:
+		# About to lunge: thick pulsing ring.
+		var pulse := 0.6 + 0.4 * sin(windup * 40.0)
+		draw_arc(Vector2.ZERO, r + 4.0, 0.0, TAU, 40, Color(1.0, 0.2, 0.15, pulse), 6.0)
 	if angry > 0.0:
 		# Bright ring that runs down with the chase timer.
 		var start := -PI / 2.0 - rotation

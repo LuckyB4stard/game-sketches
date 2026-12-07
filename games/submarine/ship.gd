@@ -6,13 +6,15 @@ extends CharacterBody2D
 ##
 ## It is built from `parts` ([body, thruster, guns, sensor] indices, see
 ## subs.gd); `hp` holds each part's current health. A part at 0 HP is
-## broken: thruster -> weak push, guns -> no firing, sensor -> blind.
+## broken: thruster -> weak push, guns -> no firing (or biting), sensor -> blind.
 ## Hull (body) at 0 HP = sunk.
 
 const Subs = preload("res://subs.gd")
 const BROKEN_THRUST := 0.35
 const DASH_SPEED := 420.0      # speed added by a dash (same for every sub)
 const DASH_COOLDOWN := 1.5
+const LUNGE_TIME := 0.45       # how long a bite lunge lasts (if it doesn't connect first)
+const LUNGE_DRAG := 0.3        # water drag during a lunge, as a fraction of normal
 
 var pilot: Object
 var parts: Array = [0, 0, 0, 0]
@@ -24,11 +26,20 @@ var _flash := 0.0
 var _shape: CircleShape2D
 var dash_cd := 0.0             # seconds until the next dash
 
+# Bite attack (toothed jaws, see subs.gd): wind-up -> lunge. game.gd checks
+# the mouth against targets while `lunge_time` > 0 and calls bite_landed().
+var windup := 0.0              # seconds of wind-up left (sub slows, mouth opens)
+var lunge_time := 0.0          # seconds of lunge left
+var lunge_dir := Vector2.ZERO
+var bite_target: Node2D        # re-aimed at when the wind-up ends
+
 
 ## Sets the parts; hp = null gives every part full health.
 func set_parts(p: Array, part_hp = null) -> void:
 	parts = p.duplicate()
 	sub = Subs.build(parts)
+	windup = 0.0
+	lunge_time = 0.0
 	if part_hp == null:
 		hp = []
 		for k in 4:
@@ -67,6 +78,31 @@ func take_hit(at: Vector2, dmg: float) -> void:
 	_update_broken()
 
 
+## Toothed jaws only: wind up, then lunge at `target` (or along `dir`).
+func start_bite(dir: Vector2, target: Node2D = null) -> bool:
+	if sub.bite.is_empty() or is_biting() or is_broken(2):
+		return false
+	lunge_dir = dir.normalized()
+	bite_target = target
+	windup = float(sub.bite.windup)
+	return true
+
+
+func is_biting() -> bool:
+	return windup > 0.0 or lunge_time > 0.0
+
+
+## Where the teeth are, in world space.
+func mouth_pos() -> Vector2:
+	return position + Vector2.from_angle(rotation) * (float(sub.nose) + float(sub.tooth) * 0.5)
+
+
+## The bite connected: stop the lunge and bounce back a little.
+func bite_landed() -> void:
+	lunge_time = 0.0
+	velocity = -lunge_dir * float(sub.bite.speed) * 0.35
+
+
 ## A quick burst of speed along unit `dir` (if the dash has recharged).
 func dash(dir: Vector2) -> bool:
 	if dash_cd > 0.0 or dir == Vector2.ZERO:
@@ -98,6 +134,9 @@ func _process(delta: float) -> void:
 	dash_cd = maxf(dash_cd - delta, 0.0)
 	if pilot.portrait:
 		return
+	if is_biting():
+		_bite_step(delta)
+		return
 	var move: Vector2 = pilot.move_vec
 	var aim: Vector2 = pilot.aim_vec
 	thrust = move.length()
@@ -121,6 +160,36 @@ func _process(delta: float) -> void:
 	move_and_slide()
 
 	_prop += (3.0 + thrust * 25.0) * delta
+	queue_redraw()
+
+
+## Wind-up: brake, turn to the target, open the mouth. Then lunge straight
+## ahead (committed: no steering, so it can be dodged).
+func _bite_step(delta: float) -> void:
+	thrust = 0.0
+	if windup > 0.0:
+		if is_instance_valid(bite_target):
+			var to := bite_target.position - position
+			if to != Vector2.ZERO:
+				lunge_dir = to.normalized()
+		rotation = rotate_toward(rotation, lunge_dir.angle(), sub.turn * 1.5 * delta)
+		velocity *= exp(-6.0 * delta)
+		windup -= delta
+		sub.gape = clampf(1.0 - windup / float(sub.bite.windup), 0.0, 1.0)
+		if windup <= 0.0:
+			windup = 0.0
+			lunge_dir = Vector2.from_angle(rotation)
+			lunge_time = LUNGE_TIME
+			velocity = lunge_dir * float(sub.bite.speed)
+	else:
+		lunge_time = maxf(lunge_time - delta, 0.0)
+		thrust = 1.0
+		velocity *= exp(-sub.drag * LUNGE_DRAG * delta)
+		sub.gape = 1.0 if lunge_time > 0.0 else 0.0
+	if not is_biting():
+		sub.gape = 0.0
+	move_and_slide()
+	_prop += 30.0 * delta
 	queue_redraw()
 
 

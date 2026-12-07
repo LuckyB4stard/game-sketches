@@ -5,7 +5,10 @@ extends RefCounted
 ## A sub is built from three parts:
 ##   body      – hull shape, size, water drag and turn speed (colour too)
 ##   thruster  – fins and propellers: thrust and how well it backs up
-##   guns      – launchers: fire rate, torpedo speed and size
+##   guns      – launchers: fire rate, torpedo speed and size. Toothed
+##               jaws ("bite") fire nothing: the sub winds up, lunges at a
+##               target in range and bites on contact (fire_delay = time
+##               between bites). See ship.gd start_bite() and game.gd.
 ##   sensor    – the light cone: range and width. With ARMED movement the
 ##               sub fires by itself whenever an enemy is inside the cone
 ##               (rock blocks the cone, so it can't see through walls).
@@ -195,13 +198,15 @@ static func _init_parts() -> void:
 		},
 		{
 			"name": "Piranha", "color": Color(0.95, 0.92, 0.85),
-			"hp": 25.0, "dmg": 4.0, "fire_delay": 0.25, "bullet_speed": 900.0, "bullet_size": 0.6,
+			"hp": 25.0, "dmg": 9.0, "fire_delay": 1.1, "bullet_speed": 900.0, "bullet_size": 0.6,
 			"barrels": [Vector2(4, 0)], "width": 3.0, "teeth": 4, "tooth": 5.0,
+			"bite": {"range": 210.0, "speed": 680.0, "windup": 0.3},
 		},
 		{
 			"name": "Angler", "color": Color(0.9, 0.88, 0.75),
-			"hp": 140.0, "dmg": 50.0, "fire_delay": 0.9, "bullet_speed": 650.0, "bullet_size": 2.6,
+			"hp": 140.0, "dmg": 45.0, "fire_delay": 2.6, "bullet_speed": 650.0, "bullet_size": 2.6,
 			"barrels": [Vector2(6, 0)], "width": 4.0, "teeth": 9, "tooth": 11.0,
+			"bite": {"range": 280.0, "speed": 600.0, "windup": 0.6},
 		},
 	]
 
@@ -271,6 +276,7 @@ static func build(p: Array) -> Dictionary:
 		"broken": [false, false, false, false],   # set by ship.gd as parts break
 		"hulls": b.hulls, "tower": b.tower, "window": b.window,
 		"fin": fin, "props": props, "prop_len": t.prop_len,
+		"bite": g.get("bite", {}), "gape": 0.0,
 		"guns": guns, "gun_width": g.width, "teeth": int(g.get("teeth", 0)), "tooth": float(g.get("tooth", 0.0)),
 		"tail": tail, "eyes": b.get("eyes", false), "spots": b.get("spots", []),
 		"half": half, "lure": sn.get("lure", false),
@@ -283,8 +289,8 @@ static func stats(sub: Dictionary) -> Array:
 	return [
 		["Speed", clampf(sub.accel / sub.drag / (620.0 * SPEED_SCALE), 0.0, 1.0)],
 		["Turning", clampf(sub.turn / (8.0 * TURN_SCALE), 0.0, 1.0)],
-		["Fire rate", clampf(1.0 / sub.fire_delay / 14.0, 0.0, 1.0)],
-		["Torpedo size", clampf(sub.bullet_size / 2.0, 0.0, 1.0)],
+		["Attack rate", clampf(1.0 / sub.fire_delay / (14.0 if sub.bite.is_empty() else 2.0), 0.0, 1.0)],
+		["Hit power", clampf(sub.dmg / 50.0, 0.0, 1.0)],
 		["Sensor range", clampf(sub.sensor_range / 540.0, 0.0, 1.0)],
 	]
 
@@ -415,8 +421,14 @@ static func _draw_mouth(ci: CanvasItem, sub: Dictionary) -> void:
 	for i in 13:
 		var y := lerpf(-w, w, i / 12.0)
 		line.append(Vector2(edge.call(y) - 3.0, y))
+	# Winding up to bite: the mouth gapes open (dark inside) and the teeth grow.
+	var gape := float(sub.get("gape", 0.0))
+	if gape > 0.0:
+		var inside := line.duplicate()
+		inside.append(Vector2(nose - depth * (0.35 + 0.4 * gape), 0))
+		ci.draw_colored_polygon(inside, Color(0.35, 0.02, 0.06))
 	ci.draw_polyline(line, Color(0.1, 0.03, 0.05), sub.gun_width + 1.0)
-	var len: float = sub.tooth
+	var len: float = sub.tooth * (1.0 + 0.6 * gape)
 	var bw := minf(w * 2.0 / n * 0.45, len * 0.5)
 	for i in n:
 		var y := lerpf(-w * 0.9, w * 0.9, (i + 0.5) / n)
