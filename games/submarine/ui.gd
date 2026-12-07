@@ -6,28 +6,37 @@ const Subs = preload("res://subs.gd")
 const KIND_LABELS := ["Body", "Thruster", "Guns", "Sensor"]
 
 
-## Stat bars for `now`; differences to `preview` show in green (better)
-## or red (worse). Returns the y below the last bar.
+## Stat levels of `now` as 5 pips each; differences to `preview` show as
+## green (gained) or red (lost) pips. Returns the y below the last row.
 static func draw_stats(ci: CanvasItem, font: Font, now: Dictionary, preview: Dictionary,
-		x: float, y: float, w: float, step := 25.0) -> float:
+		x: float, y: float, w: float, step := 30.0) -> float:
 	var a := Subs.stats(now)
 	var b := Subs.stats(preview)
-	var bar_x := x + 160.0
-	var bar_w := w - 160.0
-	var col: Color = now.color
 	for i in a.size():
-		var v0: float = a[i][1]
-		var v1: float = b[i][1]
-		ci.draw_string(font, Vector2(x, y + 18), a[i][0], HORIZONTAL_ALIGNMENT_LEFT, -1, 22,
+		ci.draw_string(font, Vector2(x, y + 20), a[i][0], HORIZONTAL_ALIGNMENT_LEFT, -1, 22,
 			Color(0.75, 0.8, 0.85))
-		ci.draw_rect(Rect2(bar_x, y + 3, bar_w, 18), Color(1, 1, 1, 0.1))
-		ci.draw_rect(Rect2(bar_x, y + 3, bar_w * minf(v0, v1), 18), col)
-		if v1 > v0:
-			ci.draw_rect(Rect2(bar_x + bar_w * v0, y + 3, bar_w * (v1 - v0), 18), Color(0.4, 1.0, 0.5))
-		elif v1 < v0:
-			ci.draw_rect(Rect2(bar_x + bar_w * v1, y + 3, bar_w * (v0 - v1), 18), Color(1.0, 0.35, 0.3, 0.8))
+		draw_pips(ci, Rect2(x + 170, y + 3, minf(w - 170, 260), 20), a[i][1], now.color, b[i][1])
 		y += step
 	return y
+
+
+## Five level pips in `r`: `level` filled in `col`. With `preview` set,
+## pips it adds are green and pips it loses are red.
+static func draw_pips(ci: CanvasItem, r: Rect2, level: int, col: Color, preview := -1) -> void:
+	if preview < 0:
+		preview = level
+	var gap := 5.0
+	var pw := (r.size.x - gap * 4.0) / 5.0
+	for i in 5:
+		var pr := Rect2(r.position.x + i * (pw + gap), r.position.y, pw, r.size.y)
+		var c := Color(1, 1, 1, 0.1)
+		if i < mini(level, preview):
+			c = col
+		elif i < preview:
+			c = Color(0.4, 1.0, 0.5)
+		elif i < level:
+			c = Color(1.0, 0.35, 0.3, 0.8)
+		ci.draw_rect(pr, c)
 
 
 ## A health bar: green, yellow when low, red when nearly gone, grey outline
@@ -45,20 +54,43 @@ static func draw_hp_bar(ci: CanvasItem, r: Rect2, hp: float, max_hp: float) -> v
 	ci.draw_rect(r, Color(1, 1, 1, 0.25), false, 1.0)
 
 
-## Rows of "Body  name  [hp bar]" for a sub's four parts.
+## Rows of "Body  name  [hp bar]" for a sub's four parts. With `levels`,
+## the bar is replaced by the part's HP level (5 pips) and its health in %.
 static func draw_part_hp(ci: CanvasItem, font: Font, parts: Array, hp: Array,
-		x: float, y: float, w: float, step := 28.0, font_size := 22) -> float:
+		x: float, y: float, w: float, step := 28.0, font_size := 22, levels := false) -> float:
 	for k in 4:
 		var part := Subs.part(k, int(parts[k]))
 		var broken := float(hp[k]) <= 0.0
 		ci.draw_string(font, Vector2(x, y + font_size * 0.85), KIND_LABELS[k], HORIZONTAL_ALIGNMENT_LEFT,
 			-1, font_size, Color(0.75, 0.8, 0.85))
-		ci.draw_string(font, Vector2(x + w * 0.3, y + font_size * 0.85),
+		ci.draw_string(font, Vector2(x + w * 0.27, y + font_size * 0.85),
 			"BROKEN" if broken else String(part.name), HORIZONTAL_ALIGNMENT_LEFT, -1, font_size,
 			Color(1.0, 0.4, 0.35) if broken else part.color)
-		draw_hp_bar(ci, Rect2(x + w * 0.62, y + 3, w * 0.38, font_size * 0.7), hp[k], part.hp)
+		if levels:
+			ci.draw_string(font, Vector2(x + w * 0.48, y + font_size * 0.85), "HP", HORIZONTAL_ALIGNMENT_LEFT,
+				-1, font_size - 4, Color(0.6, 0.65, 0.7))
+			draw_pips(ci, Rect2(x + w * 0.55, y + 3, w * 0.27, font_size * 0.75), int(part.lv.hp), part.color)
+			draw_percent(ci, font, Vector2(x + w * 0.84, y + font_size * 0.85), hp[k], part.hp, font_size)
+		else:
+			draw_hp_bar(ci, Rect2(x + w * 0.62, y + 3, w * 0.38, font_size * 0.7), hp[k], part.hp)
 		y += step
 	return y
+
+
+## "75%" coloured like the health bar (green, yellow when low, red nearly gone).
+static func draw_percent(ci: CanvasItem, font: Font, at: Vector2, hp: float, max_hp: float,
+		font_size: int) -> void:
+	var f := clampf(hp / maxf(max_hp, 1.0), 0.0, 1.0)
+	ci.draw_string(font, at, "%d%%" % ceili(f * 100.0), HORIZONTAL_ALIGNMENT_LEFT, -1, font_size,
+		hp_color(f))
+
+
+static func hp_color(f: float) -> Color:
+	if f < 0.25:
+		return Color(1.0, 0.3, 0.25)
+	if f < 0.5:
+		return Color(1.0, 0.8, 0.25)
+	return Color(0.35, 0.9, 0.4)
 
 
 static func draw_portrait_screen(ci: CanvasItem, font: Font, s: Vector2) -> void:

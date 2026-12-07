@@ -93,7 +93,7 @@ func _draw() -> void:
 	draw_arc(pc, PAD_R, 0.0, TAU, 64, Color(col, 0.5), 3.0)
 	var bob := Vector2(0, sin(_time * 1.6) * 5.0)
 	Subs.draw_sub(self, sub, pc + bob, -0.3 + sin(_time * 0.8) * 0.1, 2.3, _time * 8.0, 0.2)
-	UI.draw_stats(self, font, sub, sub, 40, 398, s.x * 0.45 - 50)
+	UI.draw_stats(self, font, sub, sub, 40, 396, s.x * 0.45 - 50, 26.0)
 
 	# Name, description and its parts with their health.
 	var x := s.x * 0.47
@@ -107,8 +107,9 @@ func _draw() -> void:
 		draw_string(font, Vector2(x, y + 22), UI.KIND_LABELS[k], HORIZONTAL_ALIGNMENT_LEFT, -1, 24,
 			Color(0.75, 0.8, 0.85))
 		draw_string(font, Vector2(x + 150, y + 22), part.name, HORIZONTAL_ALIGNMENT_LEFT, -1, 24, part.color)
-		draw_string(font, Vector2(x + 300, y + 22), "%d HP" % int(part.hp), HORIZONTAL_ALIGNMENT_LEFT,
-			-1, 24, Color(0.6, 0.95, 0.6))
+		draw_string(font, Vector2(x + 300, y + 22), "HP", HORIZONTAL_ALIGNMENT_LEFT, -1, 20,
+			Color(0.75, 0.8, 0.85))
+		UI.draw_pips(self, Rect2(x + 336, y + 7, 130, 16), int(part.lv.hp), part.color)
 		y += 36
 	draw_multiline_string(font, Vector2(x, y + 30),
 		"Sink enemies to collect their parts, then swap them in the Garage.",

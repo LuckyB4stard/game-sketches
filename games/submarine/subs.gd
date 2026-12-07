@@ -3,7 +3,7 @@ extends RefCounted
 ## Submarine parts and presets.
 ##
 ## A sub is built from three parts:
-##   body      – hull shape, size, water drag and turn speed (colour too)
+##   body      – hull shape, size and turn speed (colour too)
 ##   thruster  – fins and propellers: thrust and how well it backs up
 ##   guns      – launchers: fire rate, torpedo speed and size. Toothed
 ##               jaws ("bite") fire nothing: the sub winds up, lunges at a
@@ -13,6 +13,13 @@ extends RefCounted
 ##               sub fires by itself whenever an enemy is inside the cone
 ##               (rock blocks the cone, so it can't see through walls).
 ## Every part has its own HP ("hp" = max). Guns also have "dmg" per torpedo.
+##
+## Levels: a part's main stats are given as levels 1..5 ("lv"), never as
+## raw numbers. LEVELS turns a level into its value, so every part at the
+## same level gets exactly the same number (HP also depends on the kind of
+## part, HP_KIND: a hull at 3/5 always has 120, a thruster at 3/5 always 60).
+## The garage and menu show the levels as 5 pips. To rebalance, change
+## LEVELS (every part follows) or a part's "lv" (moves it a step).
 ## Sea creatures (enemies) are built from the same four kinds of part:
 ## their bodies have eyes instead of a tower, "tail" thrusters wag a tail
 ## fin instead of spinning propellers, "teeth" guns are a toothed mouth and
@@ -24,10 +31,19 @@ extends RefCounted
 
 const PART_KINDS := ["body", "thruster", "guns", "sensor"]
 
-# Game pace: every part's numbers below are multiplied by these in build(),
-# so the parts keep their differences. Lower = calmer fights.
-const SPEED_SCALE := 0.55     # thrust (so top speed)
-const TURN_SCALE := 0.55
+# The value of each level 1..5 (index 0 = level 1). Not evenly spaced on purpose.
+const LEVELS := {
+	"hp": [50.0, 80.0, 120.0, 220.0, 400.0],     # hull HP (other parts: x HP_KIND)
+	"speed": [180.0, 210.0, 250.0, 280.0, 330.0],  # top speed forwards, px/s
+	"turn": [2.2, 3.0, 4.5, 6.0, 8.0],            # turn speed (x TURN_SCALE)
+	"dmg": [5.0, 8.0, 11.0, 22.0, 40.0],          # damage per torpedo / bite
+	"rate": [0.45, 0.3, 0.2, 0.14, 0.07],         # torpedoes: seconds between shots
+	"bite_rate": [3.0, 2.2, 1.6, 1.1, 0.8],       # jaws: seconds between bites
+	"range": [210.0, 270.0, 330.0, 420.0, 560.0], # sensor range, px
+}
+const HP_KIND := [1.0, 0.5, 0.4, 0.33]   # body, thruster, guns, sensor
+const DRAG := 2.4             # water drag, the same for every body (so "speed" is exact)
+const TURN_SCALE := 0.55      # game pace: lower = calmer fights
 const BULLET_SCALE := 0.5     # torpedo speed (game.gd's BULLET_LIFE keeps their range)
 
 static var _bodies: Array[Dictionary] = []
@@ -77,7 +93,7 @@ static func _init_parts() -> void:
 	_bodies = [
 		{
 			"name": "Minnow", "color": Color(0.95, 0.72, 0.2),
-			"hp": 120.0, "drag": 2.4, "turn": 5.5, "radius": 26.0,
+			"lv": {"hp": 3, "turn": 4}, "radius": 26.0,
 			"nose": 46.0, "rear": -35.0, "half": 13.0,
 			"hulls": [PackedVector2Array([
 				Vector2(46, 0), Vector2(36, -10), Vector2(12, -15), Vector2(-24, -15),
@@ -86,7 +102,7 @@ static func _init_parts() -> void:
 		},
 		{
 			"name": "Dart", "color": Color(0.3, 0.85, 0.95),
-			"hp": 80.0, "drag": 2.6, "turn": 7.5, "radius": 20.0,
+			"lv": {"hp": 2, "turn": 5}, "radius": 20.0,
 			"nose": 58.0, "rear": -38.0, "half": 9.0,
 			"hulls": [PackedVector2Array([
 				Vector2(58, 0), Vector2(40, -7), Vector2(10, -10), Vector2(-30, -9),
@@ -95,7 +111,7 @@ static func _init_parts() -> void:
 		},
 		{
 			"name": "Hammer", "color": Color(0.85, 0.35, 0.3),
-			"hp": 220.0, "drag": 2.4, "turn": 3.0, "radius": 32.0,
+			"lv": {"hp": 4, "turn": 2}, "radius": 32.0,
 			"nose": 46.0, "rear": -40.0, "half": 21.0,
 			"hulls": [PackedVector2Array([
 				Vector2(46, -9), Vector2(46, 9), Vector2(34, 21), Vector2(-26, 23),
@@ -104,7 +120,7 @@ static func _init_parts() -> void:
 		},
 		{
 			"name": "Twin", "color": Color(0.45, 0.85, 0.4),
-			"hp": 160.0, "drag": 2.5, "turn": 4.5, "radius": 30.0,
+			"lv": {"hp": 3, "turn": 3}, "radius": 30.0,
 			"nose": 44.0, "rear": -37.0, "half": 22.0,
 			"hulls": [
 				PackedVector2Array([Vector2(12, -10), Vector2(12, 10), Vector2(-18, 10), Vector2(-18, -10)]),
@@ -113,7 +129,7 @@ static func _init_parts() -> void:
 		},
 		{
 			"name": "Piranha", "color": Color(0.6, 0.66, 0.76),
-			"hp": 50.0, "drag": 2.8, "turn": 9.0, "radius": 15.0,
+			"lv": {"hp": 1, "turn": 5}, "radius": 15.0,
 			"nose": 24.0, "rear": -18.0, "half": 10.0,
 			"hulls": [_oval(24.0, -18.0, 10.0, 0.35)],
 			"tower": Vector3.ZERO, "window": Vector3(14, 6, 3), "eyes": true,
@@ -121,7 +137,7 @@ static func _init_parts() -> void:
 		},
 		{
 			"name": "Angler", "color": Color(0.46, 0.33, 0.4),
-			"hp": 400.0, "drag": 2.2, "turn": 2.2, "radius": 46.0,
+			"lv": {"hp": 5, "turn": 1}, "radius": 46.0,
 			"nose": 56.0, "rear": -46.0, "half": 40.0,
 			"hulls": [_oval(56.0, -46.0, 40.0, 0.2)],
 			"tower": Vector3.ZERO, "window": Vector3(28, 27, 5), "eyes": true,
@@ -135,31 +151,31 @@ static func _init_parts() -> void:
 	_thrusters = [
 		{
 			"name": "Minnow", "color": Color(0.95, 0.72, 0.2),
-			"hp": 60.0, "accel": 1100.0, "backward": 0.55,
+			"lv": {"hp": 3, "speed": 3}, "backward": 0.55,
 			"fin": PackedVector2Array([Vector2(31, 0), Vector2(9, -21), Vector2(-1, -18), Vector2(7, 1)]),
 			"props": [Vector2(-5, 0)], "prop_len": 14.0,
 		},
 		{
 			"name": "Dart", "color": Color(0.3, 0.85, 0.95),
-			"hp": 40.0, "accel": 1550.0, "backward": 0.35,
+			"lv": {"hp": 2, "speed": 5}, "backward": 0.35,
 			"fin": PackedVector2Array([Vector2(26, 0), Vector2(2, -19), Vector2(-6, -17), Vector2(4, 1)]),
 			"props": [Vector2(-4, 0)], "prop_len": 11.0,
 		},
 		{
 			"name": "Hammer", "color": Color(0.85, 0.35, 0.3),
-			"hp": 100.0, "accel": 800.0, "backward": 0.7,
+			"lv": {"hp": 4, "speed": 1}, "backward": 0.7,
 			"fin": PackedVector2Array([Vector2(30, 0), Vector2(14, -19), Vector2(0, -16), Vector2(4, 3)]),
 			"props": [Vector2(-4, 0)], "prop_len": 18.0,
 		},
 		{
 			"name": "Twin", "color": Color(0.45, 0.85, 0.4),
-			"hp": 80.0, "accel": 1000.0, "backward": 0.75,
+			"lv": {"hp": 3, "speed": 2}, "backward": 0.75,
 			"fin": PackedVector2Array([Vector2(19, 0), Vector2(5, -12), Vector2(-3, -9), Vector2(3, 0)]),
 			"props": [Vector2(-3, -1), Vector2(-3, 1)], "prop_len": 9.0,
 		},
 		{
 			"name": "Piranha", "color": Color(0.9, 0.35, 0.3),
-			"hp": 30.0, "accel": 1400.0, "backward": 0.3,
+			"lv": {"hp": 1, "speed": 4}, "backward": 0.3,
 			"fin": PackedVector2Array([Vector2(26, 0), Vector2(18, -8), Vector2(12, -7), Vector2(16, 1)]),
 			"props": [], "prop_len": 0.0,
 			"tail": PackedVector2Array([Vector2(3, 0), Vector2(-6, -4), Vector2(-17, -12), Vector2(-12, 0),
@@ -167,7 +183,7 @@ static func _init_parts() -> void:
 		},
 		{
 			"name": "Angler", "color": Color(0.55, 0.38, 0.45),
-			"hp": 150.0, "accel": 850.0, "backward": 0.5,   # faster than any sub backing away
+			"lv": {"hp": 5, "speed": 2}, "backward": 0.5,   # speed 2: faster than any sub backing away
 			"fin": PackedVector2Array([Vector2(62, 0), Vector2(46, -16), Vector2(32, -13), Vector2(40, 2)]),
 			"props": [], "prop_len": 0.0,
 			"tail": PackedVector2Array([Vector2(6, -10), Vector2(-14, -16), Vector2(-34, -26), Vector2(-28, 0),
@@ -178,33 +194,33 @@ static func _init_parts() -> void:
 	_guns = [
 		{
 			"name": "Minnow", "color": Color(0.95, 0.72, 0.2),
-			"hp": 50.0, "dmg": 10.0, "fire_delay": 0.14, "bullet_speed": 1100.0, "bullet_size": 1.0,
+			"lv": {"hp": 3, "dmg": 3, "rate": 4}, "bullet_speed": 1100.0, "bullet_size": 1.0,
 			"barrels": [Vector2(8, 0)], "width": 5.0,
 		},
 		{
 			"name": "Dart", "color": Color(0.3, 0.85, 0.95),
-			"hp": 35.0, "dmg": 5.0, "fire_delay": 0.07, "bullet_speed": 1350.0, "bullet_size": 0.65,
+			"lv": {"hp": 2, "dmg": 1, "rate": 5}, "bullet_speed": 1350.0, "bullet_size": 0.65,
 			"barrels": [Vector2(12, 0)], "width": 3.0,
 		},
 		{
 			"name": "Hammer", "color": Color(0.85, 0.35, 0.3),
-			"hp": 90.0, "dmg": 35.0, "fire_delay": 0.45, "bullet_speed": 800.0, "bullet_size": 2.0,
+			"lv": {"hp": 4, "dmg": 5, "rate": 1}, "bullet_speed": 800.0, "bullet_size": 2.0,
 			"barrels": [Vector2(7, 0)], "width": 12.0,
 		},
 		{
 			"name": "Twin", "color": Color(0.45, 0.85, 0.4),
-			"hp": 60.0, "dmg": 8.0, "fire_delay": 0.2, "bullet_speed": 1050.0, "bullet_size": 0.9,
+			"lv": {"hp": 3, "dmg": 2, "rate": 3}, "bullet_speed": 1050.0, "bullet_size": 0.9,
 			"barrels": [Vector2(8, -1), Vector2(8, 1)], "width": 5.0,
 		},
 		{
 			"name": "Piranha", "color": Color(0.95, 0.92, 0.85),
-			"hp": 25.0, "dmg": 9.0, "fire_delay": 1.1, "bullet_speed": 900.0, "bullet_size": 0.6,
+			"lv": {"hp": 1, "dmg": 3, "rate": 4}, "bullet_speed": 900.0, "bullet_size": 0.6,
 			"barrels": [Vector2(4, 0)], "width": 3.0, "teeth": 4, "tooth": 5.0,
 			"bite": {"range": 210.0, "speed": 680.0, "windup": 0.3},
 		},
 		{
 			"name": "Angler", "color": Color(0.9, 0.88, 0.75),
-			"hp": 140.0, "dmg": 45.0, "fire_delay": 2.6, "bullet_speed": 650.0, "bullet_size": 2.6,
+			"lv": {"hp": 5, "dmg": 5, "rate": 2}, "bullet_speed": 650.0, "bullet_size": 2.6,
 			"barrels": [Vector2(6, 0)], "width": 4.0, "teeth": 9, "tooth": 11.0,
 			"bite": {"range": 280.0, "speed": 600.0, "windup": 0.6},
 		},
@@ -213,14 +229,39 @@ static func _init_parts() -> void:
 	# Sensor cone: range in px, half-angle in radians. Its colour lights the
 	# sub's window and the cone.
 	_sensors = [
-		{"name": "Lamp", "color": Color(1.0, 0.95, 0.7), "range": 330.0, "half": 0.34, "hp": 40.0},
-		{"name": "Needle", "color": Color(0.6, 0.95, 1.0), "range": 540.0, "half": 0.11, "hp": 30.0},
-		{"name": "Flood", "color": Color(1.0, 0.7, 0.55), "range": 210.0, "half": 0.75, "hp": 70.0},
-		{"name": "Fan", "color": Color(0.7, 1.0, 0.65), "range": 400.0, "half": 0.24, "hp": 50.0},
-		{"name": "Piranha", "color": Color(1.0, 0.85, 0.3), "range": 260.0, "half": 0.5, "hp": 25.0},
-		{"name": "Angler", "color": Color(0.55, 1.0, 0.85), "range": 600.0, "half": 0.3, "hp": 80.0,
+		{"name": "Lamp", "color": Color(1.0, 0.95, 0.7), "lv": {"hp": 3, "range": 3}, "half": 0.34},
+		{"name": "Needle", "color": Color(0.6, 0.95, 1.0), "lv": {"hp": 2, "range": 5}, "half": 0.11},
+		{"name": "Flood", "color": Color(1.0, 0.7, 0.55), "lv": {"hp": 4, "range": 1}, "half": 0.75},
+		{"name": "Fan", "color": Color(0.7, 1.0, 0.65), "lv": {"hp": 3, "range": 4}, "half": 0.24},
+		{"name": "Piranha", "color": Color(1.0, 0.85, 0.3), "lv": {"hp": 1, "range": 2}, "half": 0.5},
+		{"name": "Angler", "color": Color(0.55, 1.0, 0.85), "lv": {"hp": 5, "range": 5}, "half": 0.3,
 			"lure": true},
 	]
+	_apply_levels()
+
+
+## Fills in each part's real numbers from its levels ("lv", see LEVELS).
+static func _apply_levels() -> void:
+	var lists: Array = [_bodies, _thrusters, _guns, _sensors]
+	for k in 4:
+		for p: Dictionary in lists[k]:
+			var lv: Dictionary = p.lv
+			p.hp = roundf(level_value("hp", lv.hp) * HP_KIND[k])
+			match k:
+				0:
+					p.turn = level_value("turn", lv.turn)
+				1:
+					p.speed = level_value("speed", lv.speed)
+				2:
+					p.dmg = level_value("dmg", lv.dmg)
+					p.fire_delay = level_value("rate" if p.get("bite", {}).is_empty() else "bite_rate", lv.rate)
+				3:
+					p.range = level_value("range", lv.range)
+
+
+## The value of `stat` at `level` (1..5).
+static func level_value(stat: String, level: int) -> float:
+	return float(LEVELS[stat][clampi(level, 1, 5) - 1])
 
 
 ## A fish-shaped outline from nose to rear, `half` wide; `point` (0..1)
@@ -270,7 +311,8 @@ static func build(p: Array) -> Dictionary:
 
 	return {
 		"color": b.color, "thruster_color": t.color, "gun_color": g.color,
-		"accel": t.accel * SPEED_SCALE, "drag": b.drag, "turn": b.turn * TURN_SCALE, "backward": t.backward,
+		"accel": t.speed * DRAG, "drag": DRAG, "turn": b.turn * TURN_SCALE, "backward": t.backward,
+		"lv": {"speed": t.lv.speed, "turn": b.lv.turn, "rate": g.lv.rate, "dmg": g.lv.dmg, "range": sn.lv.range},
 		"fire_delay": g.fire_delay, "bullet_speed": g.bullet_speed * BULLET_SCALE, "bullet_size": g.bullet_size,
 		"radius": b.radius, "nose": nose, "rear": rear, "dmg": g.dmg,
 		"broken": [false, false, false, false],   # set by ship.gd as parts break
@@ -284,14 +326,14 @@ static func build(p: Array) -> Dictionary:
 	}
 
 
-## Stats scaled 0..1 for the garage bars.
+## A built sub's stat levels (1..5) for the garage / menu pips.
 static func stats(sub: Dictionary) -> Array:
 	return [
-		["Speed", clampf(sub.accel / sub.drag / (620.0 * SPEED_SCALE), 0.0, 1.0)],
-		["Turning", clampf(sub.turn / (8.0 * TURN_SCALE), 0.0, 1.0)],
-		["Attack rate", clampf(1.0 / sub.fire_delay / (14.0 if sub.bite.is_empty() else 2.0), 0.0, 1.0)],
-		["Hit power", clampf(sub.dmg / 50.0, 0.0, 1.0)],
-		["Sensor range", clampf(sub.sensor_range / 540.0, 0.0, 1.0)],
+		["Speed", int(sub.lv.speed)],
+		["Turning", int(sub.lv.turn)],
+		["Attack rate", int(sub.lv.rate)],
+		["Hit power", int(sub.lv.dmg)],
+		["Sensor range", int(sub.lv.range)],
 	]
 
 
@@ -324,7 +366,7 @@ static func draw_sub(ci: CanvasItem, sub: Dictionary, at: Vector2, angle: float,
 static func draw_sensor_icon(ci: CanvasItem, sensor: Dictionary, at: Vector2, max_len: float) -> void:
 	var sub := {"sensor_color": sensor.color, "sensor_half": sensor.half}
 	ci.draw_set_transform(at, 0.0, Vector2.ONE)
-	_draw_cone(ci, sub, Vector2.ZERO, max_len * (0.25 + 0.75 * sensor.range / 540.0), 0.35)
+	_draw_cone(ci, sub, Vector2.ZERO, max_len * (0.25 + 0.75 * sensor.range / level_value("range", 5)), 0.35)
 	ci.draw_circle(Vector2.ZERO, 9.0, sensor.color)
 	ci.draw_arc(Vector2.ZERO, 9.0, 0.0, TAU, 16, Color(0, 0, 0, 0.5), 2.0)
 	ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)

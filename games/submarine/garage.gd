@@ -281,7 +281,7 @@ func _draw() -> void:
 
 	# Part health, then stats (with the change while hovering).
 	var lw := _left_w() - 50
-	var y := UI.draw_part_hp(self, font, r[0], r[1], 40, 340, lw, 28, 22)
+	var y := UI.draw_part_hp(self, font, r[0], r[1], 40, 340, lw, 30, 22, true)
 	UI.draw_stats(self, font, now, preview, 40, y + 12, lw)
 
 	_draw_inventory(font, s)
@@ -324,8 +324,10 @@ func _draw_inventory(font: Font, s: Vector2) -> void:
 		draw_string(font, Vector2(tr.position.x, tr.position.y + 28), part.name, HORIZONTAL_ALIGNMENT_CENTER,
 			tr.size.x, 24, Color(1, 1, 1, 0.9))
 		if not held:
-			Subs.draw_part_icon(self, it.kind, it.index, tr.get_center() + Vector2(0, 14), 1.65, tr.size.x - 34)
-		UI.draw_hp_bar(self, Rect2(tr.position.x + 8, tr.end.y - 13, tr.size.x - 16, 7), it.hp, part.hp)
+			Subs.draw_part_icon(self, it.kind, it.index, tr.get_center() + Vector2(0, 8), 1.65, tr.size.x - 34)
+		# HP level (5 pips) and current health.
+		UI.draw_pips(self, Rect2(tr.position.x + 10, tr.end.y - 20, 92, 11), int(part.lv.hp), part.color)
+		UI.draw_percent(self, font, Vector2(tr.position.x + 110, tr.end.y - 9), it.hp, part.hp, 20)
 
 	# Header band over the list (hides tiles scrolled up under it).
 	draw_rect(Rect2(gx - 16, 0, s.x - gx + 16, TOP), Color(0.03, 0.1, 0.16))
