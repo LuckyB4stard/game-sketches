@@ -167,7 +167,7 @@ static func _init_parts() -> void:
 		},
 		{
 			"name": "Angler", "color": Color(0.55, 0.38, 0.45),
-			"hp": 150.0, "accel": 700.0, "backward": 0.5,
+			"hp": 150.0, "accel": 850.0, "backward": 0.5,   # faster than any sub backing away
 			"fin": PackedVector2Array([Vector2(62, 0), Vector2(46, -16), Vector2(32, -13), Vector2(40, 2)]),
 			"props": [], "prop_len": 0.0,
 			"tail": PackedVector2Array([Vector2(6, -10), Vector2(-14, -16), Vector2(-34, -26), Vector2(-28, 0),
