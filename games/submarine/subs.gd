@@ -468,10 +468,12 @@ static func draw_part_icon(ci: CanvasItem, kind: int, i: int, c: Vector2, scale:
 			# Centre between the tail tip and the front of the side fins.
 			var lo := INF
 			var hi := -INF
+			var tall := 0.0   # fins are mirrored: height = 2 * furthest y
 			for q: Vector2 in sub.tail + sub.fin:
 				lo = minf(lo, q.x)
 				hi = maxf(hi, q.x)
-			var sc := scale * minf(1.0, 80.0 / (hi - lo))
+				tall = maxf(tall, absf(q.y) * 2.0)
+			var sc := scale * minf(1.0, minf(80.0 / (hi - lo), 70.0 / tall))
 			draw_sub(ci, sub, c - Vector2((lo + hi) * 0.5 * sc, 6), 0.0, sc, 0.6, 0.0, "thruster")
 		1:   # fins are wide: draw a bit smaller
 			var sc := scale * 0.68
